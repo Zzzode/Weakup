@@ -34,6 +34,14 @@ public enum UserDefaultsKeys {
     /// Whether the first-use explanation for Turn Off Display has been accepted.
     public static let hasExplainedDisplayOff = "WeakupHasExplainedDisplayOff"
 
+    // Closed-Lid Sleep Keys
+
+    /// Whether "keep awake with the lid closed" is enabled.
+    public static let closedLidSleepEnabled = "WeakupClosedLidSleepEnabled"
+
+    /// Crash marker: whether Weakup raised the system-wide SleepDisabled flag.
+    public static let closedLidSleepOwnsFlag = "WeakupClosedLidSleepOwnsFlag"
+
     // Notification Keys
 
     /// Whether notifications are enabled for timer expiry.
@@ -73,6 +81,8 @@ public enum UserDefaultsKeys {
         timerDuration,
         showCountdownInMenuBar,
         hasExplainedDisplayOff,
+        closedLidSleepEnabled,
+        closedLidSleepOwnsFlag,
         notificationsEnabled,
         language,
         theme,

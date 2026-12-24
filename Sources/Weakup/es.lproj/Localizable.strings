@@ -153,3 +153,25 @@
 "onboarding_get_started" = "Comenzar";
 "onboarding_skip" = "Omitir";
 "onboarding_next" = "Siguiente";
+
+// Closed-Lid Sleep
+"closed_lid_retry_restore" = "Restaurar el reposo normal…";
+"closed_lid_quit_restore_warning" = "No se pudo restaurar el reposo normal";
+"closed_lid_quit_restore_detail" = "Es posible que el Mac siga activo con la tapa cerrada. Vuelve a abrir Weakup y selecciona Restaurar el reposo normal en Ajustes.";
+"closed_lid_sleep" = "Mantener activo con la tapa cerrada";
+"closed_lid_sleep_description" = "Usa pmset para desactivar la suspensión del sistema y que tu Mac siga funcionando con la tapa cerrada. Requiere una autorización de administrador única y se restaura al detener la prevención de suspensión.";
+"closed_lid_authorization_prompt" = "Weakup necesita permiso de administrador una sola vez para permitir cambiar el ajuste de suspensión con la tapa cerrada. macOS gestiona tu contraseña y Weakup nunca la guarda.";
+"closed_lid_remove_authorization_prompt" = "Weakup eliminará el permiso de administrador que añadió para la prevención de suspensión con la tapa cerrada.";
+"closed_lid_authorizing" = "Esperando la autorización de administrador…";
+"closed_lid_authorized_idle" = "Autorizado: se aplica cuando la prevención de suspensión está activada";
+"closed_lid_active" = "Activo: tu Mac seguirá funcionando con la tapa cerrada";
+"closed_lid_not_authorized" = "Aún no autorizado: al activarlo se pedirá tu contraseña de administrador una vez";
+"closed_lid_authorization_cancelled" = "Se canceló la autorización de administrador.";
+"closed_lid_authorization_failed" = "Falló la autorización de administrador: %@";
+"closed_lid_not_authorized_error" = "Se requiere autorización de administrador. Desactiva y vuelve a activar este ajuste para autorizar.";
+"closed_lid_command_failed" = "No se pudo cambiar el ajuste de suspensión: %@";
+"closed_lid_verification_failed" = "El ajuste de suspensión no surtió efecto: %@";
+"closed_lid_restore_failed" = "No se pudo restaurar la suspensión normal: %@";
+"closed_lid_remove_authorization" = "Eliminar autorización";
+"closed_lid_remove_authorization_confirm" = "¿Eliminar la autorización de administrador para la prevención de suspensión con la tapa cerrada? Se borrará el permiso de pmset sin contraseña.";
+"closed_lid_applying" = "Aplicando el ajuste de suspensión…";

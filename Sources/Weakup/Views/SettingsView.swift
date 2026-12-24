@@ -11,10 +11,12 @@ struct SettingsView: View {
     @StateObject private var iconManager = IconManager.shared
     @StateObject private var launchAtLoginManager = LaunchAtLoginManager.shared
     @StateObject private var hotkeyManager = HotkeyManager.shared
+    @StateObject private var closedLidManager = ClosedLidSleepManager.shared
     @State private var selectedDuration = 0
     @State private var showCustomDuration = false
     @State private var customHours = 0
     @State private var customMinutes = 30
+    @State private var showRemoveAuthorizationConfirm = false
 
     /// Use centralized preset durations
     private var presetDurations: [(duration: TimeInterval, key: String)] {
@@ -24,32 +26,45 @@ struct SettingsView: View {
     private let customDurationIndex = 6
 
     var body: some View {
-        VStack(spacing: 12) {
-            headerSection
-            Divider()
-            statusSection
-            timerDisplaySection
-            displayOffSection
-            Divider()
-            timerToggleSection
-            durationPickerSection
-            soundToggleSection
-            notificationToggleSection
-            countdownInMenuBarSection
-            themePickerSection
-            iconPickerSection
-            launchAtLoginSection
-            hotkeySection
-            Divider()
-            mainButtonSection
-            shortcutHintSection
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(spacing: 12) {
+                headerSection
+                Divider()
+                statusSection
+                timerDisplaySection
+                mainButtonSection
+                displayOffSection
+                Divider()
+                timerToggleSection
+                durationPickerSection
+                soundToggleSection
+                notificationToggleSection
+                countdownInMenuBarSection
+                themePickerSection
+                iconPickerSection
+                launchAtLoginSection
+                hotkeySection
+                Divider()
+                closedLidSection
+                Divider()
+                shortcutHintSection
+            }
+            .padding(20)
+            .frame(width: 320)
         }
-        .padding(20)
-        .frame(width: 300)
+        .frame(width: 340, height: 580)
         .id("SettingsView")
         .preferredColorScheme(themeManager.effectiveColorScheme)
         .sheet(isPresented: $showCustomDuration) {
             customDurationSheet
+        }
+        .alert(l10n.closedLidRemoveAuthorization, isPresented: $showRemoveAuthorizationConfirm) {
+            Button(l10n.cancel, role: .cancel) {}
+            Button(l10n.closedLidRemoveAuthorization, role: .destructive) {
+                Task { await closedLidManager.removeAuthorization() }
+            }
+        } message: {
+            Text(l10n.closedLidRemoveAuthorizationConfirm)
         }
     }
 
@@ -263,6 +278,118 @@ struct SettingsView: View {
             if hotkeyManager.hasConflict {
                 hotkeyConflictView
             }
+        }
+    }
+
+    // MARK: Closed-Lid Sleep
+
+    private var closedLidSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(l10n.closedLidSleep)
+                    .font(.subheadline)
+                Spacer()
+                Toggle(
+                    l10n.closedLidSleep,
+                    isOn: Binding(
+                        get: { closedLidManager.isEnabled },
+                        set: { closedLidManager.setEnabled($0) }
+                    )
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .disabled(closedLidManager.isAuthorizing || closedLidManager.isRemovingAuthorization)
+            }
+
+            Text(l10n.closedLidSleepDescription)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if closedLidManager.isEnabled {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    if closedLidManager.isAuthorizing || closedLidManager.isApplying {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Text(closedLidStatusText)
+                        .font(.caption2)
+                        .foregroundColor(closedLidStatusColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let error = closedLidManager.lastError {
+                Text(closedLidErrorMessage(error))
+                    .font(.caption2)
+                    .foregroundColor(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if closedLidManager.hasPendingRestore &&
+                (!closedLidManager.isEnabled || !closedLidManager.isSleepPreventionActive || closedLidManager.lastError != nil) {
+                Button(l10n.closedLidRetryRestore) {
+                    Task { await closedLidManager.retryRestore() }
+                }
+                .font(.caption2)
+                .buttonStyle(.link)
+                .disabled(closedLidManager.isAuthorizing || closedLidManager.isApplying || closedLidManager.isRemovingAuthorization)
+            }
+
+            if closedLidManager.hasManagedAuthorization {
+                Button(l10n.closedLidRemoveAuthorization) {
+                    showRemoveAuthorizationConfirm = true
+                }
+                .font(.caption2)
+                .buttonStyle(.link)
+                .disabled(closedLidManager.isAuthorizing || closedLidManager.isApplying || closedLidManager.isRemovingAuthorization)
+            }
+        }
+    }
+
+    private var closedLidStatusText: String {
+        if closedLidManager.isAuthorizing {
+            return l10n.closedLidAuthorizing
+        }
+        if !closedLidManager.isAuthorized {
+            return l10n.closedLidNotAuthorized
+        }
+        if closedLidManager.isApplying {
+            return l10n.closedLidApplying
+        }
+        if closedLidManager.isSleepPreventionActive, closedLidManager.isApplied {
+            return l10n.closedLidActive
+        }
+        return l10n.closedLidAuthorizedIdle
+    }
+
+    private var closedLidStatusColor: Color {
+        if closedLidManager.isAuthorizing || closedLidManager.isApplying {
+            return .secondary
+        }
+        if !closedLidManager.isAuthorized {
+            return .orange
+        }
+        if closedLidManager.isSleepPreventionActive, closedLidManager.isApplied {
+            return .green
+        }
+        return .secondary
+    }
+
+    private func closedLidErrorMessage(_ error: ClosedLidSleepError) -> String {
+        switch error {
+        case .authorizationCancelled:
+            return l10n.closedLidAuthorizationCancelled
+        case let .authorizationFailed(detail):
+            return l10n.closedLidAuthorizationFailed(detail: detail)
+        case .notAuthorized:
+            return l10n.closedLidNotAuthorizedError
+        case let .commandFailed(detail):
+            return l10n.closedLidCommandFailed(detail: detail)
+        case let .verificationFailed(detail):
+            return l10n.closedLidVerificationFailed(detail: detail)
+        case let .restoreFailed(detail):
+            return l10n.closedLidRestoreFailed(detail: detail)
         }
     }
 

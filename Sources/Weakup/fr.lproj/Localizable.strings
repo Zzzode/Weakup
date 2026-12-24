@@ -153,3 +153,25 @@
 "onboarding_get_started" = "Commencer";
 "onboarding_skip" = "Passer";
 "onboarding_next" = "Suivant";
+
+// Closed-Lid Sleep
+"closed_lid_retry_restore" = "Rétablir la veille normale…";
+"closed_lid_quit_restore_warning" = "Impossible de rétablir la veille normale";
+"closed_lid_quit_restore_detail" = "Votre Mac peut rester actif lorsque son capot est fermé. Rouvrez Weakup et choisissez Rétablir la veille normale dans les réglages.";
+"closed_lid_sleep" = "Garder éveillé avec le capot fermé";
+"closed_lid_sleep_description" = "Utilise pmset pour désactiver la mise en veille du système afin que votre Mac continue de fonctionner capot fermé. Nécessite une autorisation administrateur unique et est rétabli à l’arrêt de la prévention de veille.";
+"closed_lid_authorization_prompt" = "Weakup demande une seule fois l’autorisation administrateur pour permettre de basculer le réglage de veille capot fermé. Votre mot de passe est géré par macOS et n’est jamais conservé par Weakup.";
+"closed_lid_remove_authorization_prompt" = "Weakup va supprimer l’autorisation administrateur qu’il a ajoutée pour la prévention de veille capot fermé.";
+"closed_lid_authorizing" = "En attente de l’autorisation administrateur…";
+"closed_lid_authorized_idle" = "Autorisé — s’applique lorsque la prévention de veille est activée";
+"closed_lid_active" = "Actif — votre Mac continue de fonctionner capot fermé";
+"closed_lid_not_authorized" = "Pas encore autorisé — l’activation demandera une fois votre mot de passe administrateur";
+"closed_lid_authorization_cancelled" = "L’autorisation administrateur a été annulée.";
+"closed_lid_authorization_failed" = "Échec de l’autorisation administrateur : %@";
+"closed_lid_not_authorized_error" = "Une autorisation administrateur est requise. Désactivez puis réactivez ce réglage pour autoriser.";
+"closed_lid_command_failed" = "Impossible de modifier le réglage de veille : %@";
+"closed_lid_verification_failed" = "Le réglage de veille n’a pas pris effet : %@";
+"closed_lid_restore_failed" = "Impossible de rétablir la veille normale : %@";
+"closed_lid_remove_authorization" = "Supprimer l’autorisation";
+"closed_lid_remove_authorization_confirm" = "Supprimer l’autorisation administrateur pour la prévention de veille capot fermé ? L’autorisation pmset sans mot de passe sera supprimée.";
+"closed_lid_applying" = "Application du réglage de veille…";

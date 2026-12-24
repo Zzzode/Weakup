@@ -153,3 +153,25 @@
 "onboarding_get_started" = "Loslegen";
 "onboarding_skip" = "Uberspringen";
 "onboarding_next" = "Weiter";
+
+// Closed-Lid Sleep
+"closed_lid_retry_restore" = "Ruhezustand wiederherstellen …";
+"closed_lid_quit_restore_warning" = "Der normale Ruhezustand konnte nicht wiederhergestellt werden";
+"closed_lid_quit_restore_detail" = "Dein Mac bleibt möglicherweise bei geschlossenem Deckel wach. Öffne Weakup erneut und wähle in den Einstellungen „Ruhezustand wiederherstellen“.";
+"closed_lid_sleep" = "Bei geschlossenem Deckel wach bleiben";
+"closed_lid_sleep_description" = "Deaktiviert den Systemruhezustand mit pmset, damit dein Mac bei geschlossenem Deckel weiterläuft. Erfordert eine einmalige Administratorautorisierung und wird beim Beenden der Ruhezustandsverhinderung zurückgesetzt.";
+"closed_lid_authorization_prompt" = "Weakup benötigt einmalig Administratorberechtigung, um die Einstellung „Bei geschlossenem Deckel wach bleiben“ umschalten zu dürfen. Dein Passwort wird von macOS verarbeitet und nie von Weakup gespeichert.";
+"closed_lid_remove_authorization_prompt" = "Weakup entfernt die Administratorberechtigung, die es für die Ruhezustandsverhinderung bei geschlossenem Deckel hinzugefügt hat.";
+"closed_lid_authorizing" = "Warte auf Administratorautorisierung…";
+"closed_lid_authorized_idle" = "Autorisiert – wird wirksam, wenn die Ruhezustandsverhinderung aktiv ist";
+"closed_lid_active" = "Aktiv – dein Mac läuft bei geschlossenem Deckel weiter";
+"closed_lid_not_authorized" = "Noch nicht autorisiert – beim Aktivieren wird einmalig dein Administratorkennwort abgefragt";
+"closed_lid_authorization_cancelled" = "Administratorautorisierung wurde abgebrochen.";
+"closed_lid_authorization_failed" = "Administratorautorisierung fehlgeschlagen: %@";
+"closed_lid_not_authorized_error" = "Administratorautorisierung ist erforderlich. Schalte die Einstellung aus und wieder ein, um zu autorisieren.";
+"closed_lid_command_failed" = "Ruhezustandseinstellung konnte nicht geändert werden: %@";
+"closed_lid_verification_failed" = "Die Ruhezustandseinstellung wurde nicht wirksam: %@";
+"closed_lid_restore_failed" = "Normaler Ruhezustand konnte nicht wiederhergestellt werden: %@";
+"closed_lid_remove_authorization" = "Autorisierung entfernen";
+"closed_lid_remove_authorization_confirm" = "Administratorautorisierung für die Ruhezustandsverhinderung bei geschlossenem Deckel entfernen? Die passwortfreie pmset-Berechtigung wird gelöscht.";
+"closed_lid_applying" = "Ruhezustandseinstellung wird angewendet…";

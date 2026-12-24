@@ -153,3 +153,25 @@
 "onboarding_get_started" = "Get Started";
 "onboarding_skip" = "Skip";
 "onboarding_next" = "Next";
+
+// Closed-Lid Sleep
+"closed_lid_retry_restore" = "Restore Normal Sleep…";
+"closed_lid_quit_restore_warning" = "Normal sleep could not be restored";
+"closed_lid_quit_restore_detail" = "Your Mac may stay awake with the lid closed. Reopen Weakup and choose Restore Normal Sleep in Settings.";
+"closed_lid_sleep" = "Keep Awake With Lid Closed";
+"closed_lid_sleep_description" = "Uses pmset to disable system sleep so your Mac keeps running when the lid is closed. Requires a one-time administrator authorization and is restored when sleep prevention stops.";
+"closed_lid_authorization_prompt" = "Weakup needs administrator permission once to allow toggling the closed-lid sleep setting. Your password is handled by macOS and is never stored by Weakup.";
+"closed_lid_remove_authorization_prompt" = "Weakup will remove the administrator permission it added for closed-lid sleep prevention.";
+"closed_lid_authorizing" = "Waiting for administrator authorization…";
+"closed_lid_authorized_idle" = "Authorized — takes effect when sleep prevention is on";
+"closed_lid_active" = "Active — your Mac will keep running with the lid closed";
+"closed_lid_not_authorized" = "Not authorized yet — turning this on will ask for your administrator password once";
+"closed_lid_authorization_cancelled" = "Administrator authorization was cancelled.";
+"closed_lid_authorization_failed" = "Administrator authorization failed: %@";
+"closed_lid_not_authorized_error" = "Administrator authorization is required. Turn the setting off and on again to authorize.";
+"closed_lid_command_failed" = "Could not change the sleep setting: %@";
+"closed_lid_verification_failed" = "The sleep setting did not take effect: %@";
+"closed_lid_restore_failed" = "Could not restore normal sleep: %@";
+"closed_lid_remove_authorization" = "Remove Authorization";
+"closed_lid_remove_authorization_confirm" = "Remove the administrator authorization for closed-lid sleep prevention? The password-free pmset permission will be deleted.";
+"closed_lid_applying" = "Applying the sleep setting…";

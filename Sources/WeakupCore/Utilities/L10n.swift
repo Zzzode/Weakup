@@ -665,4 +665,86 @@ extension L10n {
     public var onboardingNext: String {
         string(forKey: "onboarding_next")
     }
+
+    // MARK: Closed-Lid Sleep
+
+    public var closedLidSleep: String {
+        string(forKey: "closed_lid_sleep")
+    }
+
+    public var closedLidSleepDescription: String {
+        string(forKey: "closed_lid_sleep_description")
+    }
+
+    public var closedLidAuthorizationPrompt: String {
+        string(forKey: "closed_lid_authorization_prompt")
+    }
+
+    public var closedLidRemoveAuthorizationPrompt: String {
+        string(forKey: "closed_lid_remove_authorization_prompt")
+    }
+
+    public var closedLidAuthorizing: String {
+        string(forKey: "closed_lid_authorizing")
+    }
+
+    public var closedLidAuthorizedIdle: String {
+        string(forKey: "closed_lid_authorized_idle")
+    }
+
+    public var closedLidActive: String {
+        string(forKey: "closed_lid_active")
+    }
+
+    public var closedLidNotAuthorized: String {
+        string(forKey: "closed_lid_not_authorized")
+    }
+
+    public var closedLidAuthorizationCancelled: String {
+        string(forKey: "closed_lid_authorization_cancelled")
+    }
+
+    public var closedLidNotAuthorizedError: String {
+        string(forKey: "closed_lid_not_authorized_error")
+    }
+
+    public var closedLidRemoveAuthorization: String {
+        string(forKey: "closed_lid_remove_authorization")
+    }
+
+    public var closedLidRemoveAuthorizationConfirm: String {
+        string(forKey: "closed_lid_remove_authorization_confirm")
+    }
+
+    public var closedLidApplying: String {
+        string(forKey: "closed_lid_applying")
+    }
+
+    public var closedLidRetryRestore: String {
+        string(forKey: "closed_lid_retry_restore")
+    }
+
+    public var closedLidQuitRestoreWarning: String {
+        string(forKey: "closed_lid_quit_restore_warning")
+    }
+
+    public var closedLidQuitRestoreDetail: String {
+        string(forKey: "closed_lid_quit_restore_detail")
+    }
+
+    public func closedLidAuthorizationFailed(detail: String) -> String {
+        String(format: string(forKey: "closed_lid_authorization_failed"), detail)
+    }
+
+    public func closedLidCommandFailed(detail: String) -> String {
+        String(format: string(forKey: "closed_lid_command_failed"), detail)
+    }
+
+    public func closedLidVerificationFailed(detail: String) -> String {
+        String(format: string(forKey: "closed_lid_verification_failed"), detail)
+    }
+
+    public func closedLidRestoreFailed(detail: String) -> String {
+        String(format: string(forKey: "closed_lid_restore_failed"), detail)
+    }
 }

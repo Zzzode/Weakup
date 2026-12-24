@@ -153,3 +153,25 @@
 "onboarding_get_started" = "開始使用";
 "onboarding_skip" = "跳過";
 "onboarding_next" = "下一步";
+
+// Closed-Lid Sleep
+"closed_lid_retry_restore" = "恢復正常睡眠…";
+"closed_lid_quit_restore_warning" = "無法恢復正常睡眠";
+"closed_lid_quit_restore_detail" = "你的 Mac 闔上上蓋後可能仍保持運作。請重新開啟 Weakup，在設定中選擇「恢復正常睡眠」。";
+"closed_lid_sleep" = "闔蓋時保持喚醒";
+"closed_lid_sleep_description" = "使用 pmset 停用系統睡眠，讓 Mac 在闔蓋後繼續運作。需要一次性管理員授權，停止防睡眠時會還原系統設定。";
+"closed_lid_authorization_prompt" = "Weakup 需要一次性管理員權限，以允許切換「闔蓋時保持喚醒」設定。密碼由 macOS 處理，Weakup 不會儲存。";
+"closed_lid_remove_authorization_prompt" = "Weakup 將移除它為闔蓋防睡眠新增的管理員授權。";
+"closed_lid_authorizing" = "正在等待管理員授權…";
+"closed_lid_authorized_idle" = "已授權 — 開啟防睡眠後生效";
+"closed_lid_active" = "已生效 — 闔蓋後 Mac 仍會保持運作";
+"closed_lid_not_authorized" = "尚未授權 — 開啟時會要求輸入一次管理員密碼";
+"closed_lid_authorization_cancelled" = "已取消管理員授權。";
+"closed_lid_authorization_failed" = "管理員授權失敗：%@";
+"closed_lid_not_authorized_error" = "需要管理員授權。請關閉再重新開啟此設定以授權。";
+"closed_lid_command_failed" = "無法變更睡眠設定：%@";
+"closed_lid_verification_failed" = "睡眠設定未生效：%@";
+"closed_lid_restore_failed" = "無法還原正常睡眠：%@";
+"closed_lid_remove_authorization" = "移除授權";
+"closed_lid_remove_authorization_confirm" = "要移除「闔蓋防睡眠」的管理員授權嗎？免密碼的 pmset 權限將被刪除。";
+"closed_lid_applying" = "正在套用睡眠設定…";

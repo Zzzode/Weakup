@@ -153,3 +153,25 @@
 "onboarding_get_started" = "시작하기";
 "onboarding_skip" = "건너뛰기";
 "onboarding_next" = "다음";
+
+// Closed-Lid Sleep
+"closed_lid_retry_restore" = "일반 잠자기 복원…";
+"closed_lid_quit_restore_warning" = "일반 잠자기를 복원할 수 없습니다";
+"closed_lid_quit_restore_detail" = "덮개를 닫아도 Mac이 계속 작동할 수 있습니다. Weakup을 다시 열고 설정에서 ‘일반 잠자기 복원’을 선택하세요.";
+"closed_lid_sleep" = "덮개를 닫아도 잠자지 않기";
+"closed_lid_sleep_description" = "pmset으로 시스템 잠자기를 끄면 덮개를 닫아도 Mac이 계속 동작합니다. 최초 1회 관리자 승인이 필요하며, 잠자기 방지를 중지하면 원래대로 돌아갑니다.";
+"closed_lid_authorization_prompt" = "Weakup이 덮개를 닫은 상태의 잠자기 설정을 전환하도록 관리자 권한을 한 번 요청합니다. 비밀번호는 macOS가 처리하며 Weakup은 저장하지 않습니다.";
+"closed_lid_remove_authorization_prompt" = "Weakup이 덮개 닫힘 잠자기 방지를 위해 추가한 관리자 권한을 제거합니다.";
+"closed_lid_authorizing" = "관리자 승인을 기다리는 중…";
+"closed_lid_authorized_idle" = "승인됨 — 잠자기 방지를 켜면 적용됩니다";
+"closed_lid_active" = "작동 중 — 덮개를 닫아도 Mac이 계속 동작합니다";
+"closed_lid_not_authorized" = "아직 승인되지 않음 — 켜면 관리자 비밀번호를 한 번 묻습니다";
+"closed_lid_authorization_cancelled" = "관리자 승인이 취소되었습니다.";
+"closed_lid_authorization_failed" = "관리자 승인 실패: %@";
+"closed_lid_not_authorized_error" = "관리자 승인이 필요합니다. 설정을 껐다가 다시 켜서 승인하세요.";
+"closed_lid_command_failed" = "잠자기 설정을 변경할 수 없습니다: %@";
+"closed_lid_verification_failed" = "잠자기 설정이 적용되지 않았습니다: %@";
+"closed_lid_restore_failed" = "일반 잠자기 설정을 복원할 수 없습니다: %@";
+"closed_lid_remove_authorization" = "승인 제거";
+"closed_lid_remove_authorization_confirm" = "덮개 닫힘 잠자기 방지용 관리자 승인을 제거할까요? 비밀번호 없는 pmset 권한이 삭제됩니다.";
+"closed_lid_applying" = "잠자기 설정을 적용하는 중…";
