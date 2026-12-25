@@ -512,7 +512,13 @@ public final class ClosedLidSleepManager: ObservableObject {
 
     /// Whether quitting needs an asynchronous cleanup before the process exits.
     public var requiresRestoreOnTermination: Bool {
-        hasPendingRestore || synchronizationTask != nil
+        hasPendingRestore
+            || synchronizationTask != nil
+            || operationCount > 0
+            || authorizationTask != nil
+            || isAuthorizing
+            || isRemovingAuthorization
+            || isShowingAdministratorPrompt
     }
 
     /// Attempts to restore the normal sleep setting before the app terminates.
@@ -525,9 +531,11 @@ public final class ClosedLidSleepManager: ObservableObject {
         isSleepPreventionActive = false
         needsSynchronization = false
 
-        // A displayed system dialog can wait indefinitely. No pmset enable
-        // command runs concurrently with it; the journal remains if necessary.
-        guard !isShowingAdministratorPrompt else { return }
+        // A displayed system dialog can wait indefinitely, and an older
+        // privileged command must not outlive this process while a relaunch
+        // could already hold the instance lock. Wait for all queued work,
+        // including administrator prompts, before the final restore.
+        if let operationTail { await operationTail.value }
         await enqueue { manager in
             _ = await manager.restoreOwnedSleepFlag()
         }.value

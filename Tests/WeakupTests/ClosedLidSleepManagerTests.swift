@@ -537,6 +537,34 @@ struct ClosedLidSleepManagerTests {
     }
 
     @Test
+    func `Termination waits for a pending administrator dialog and its queued work`() async {
+        let fixture = makeFixture()
+        defer { clean(fixture) }
+        let manager = fixture.manager
+        let completion = CompletionFlag()
+        #expect(await manager.authorize())
+        fixture.executor.holdNextAdministratorWork()
+        let removal = Task { @MainActor in await manager.removeAuthorization() }
+        #expect(await waitUntil { fixture.executor.isAdministratorWorkWaiting })
+        #expect(manager.requiresRestoreOnTermination)
+
+        let termination = Task { @MainActor in
+            await manager.restoreForTermination()
+            completion.finish()
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(!completion.isFinished, "Quit must wait for the pending removal dialog and its queued work")
+
+        fixture.executor.resumeAdministratorWork()
+        await removal.value
+        await termination.value
+        #expect(completion.isFinished)
+        #expect(!manager.isEnabled)
+        #expect(!manager.hasManagedAuthorization)
+        #expect(!fixture.fake.isAuthorized)
+    }
+
+    @Test
     func `An unconfirmed acquire is reported and its pending intent is released`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
@@ -784,10 +812,13 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
     private let lock = NSLock()
     private let enableGate = DispatchSemaphore(value: 0)
     private let beginGate = DispatchSemaphore(value: 0)
+    private let administratorGate = DispatchSemaphore(value: 0)
     private var holdEnable = false
     private var waitingOnEnable = false
     private var holdBegin = false
     private var waitingOnBegin = false
+    private var holdAdministratorWork = false
+    private var waitingOnAdministratorWork = false
     private var failNextRead = false
     private var failReadAfterHeldEnable = false
     private var rejectClear = false
@@ -800,6 +831,7 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
 
     var isEnableWaiting: Bool { lock.withLock { waitingOnEnable } }
     var isBeginWaiting: Bool { lock.withLock { waitingOnBegin } }
+    var isAdministratorWorkWaiting: Bool { lock.withLock { waitingOnAdministratorWork } }
     var probedOperations: [String] { lock.withLock { probes } }
 
     func rejectRestoreProbe() { lock.withLock { rejectClear = true } }
@@ -820,6 +852,8 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
 
     func holdNextBegin() { lock.withLock { holdBegin = true } }
     func resumeBegin() { beginGate.signal() }
+    func holdNextAdministratorWork() { lock.withLock { holdAdministratorWork = true } }
+    func resumeAdministratorWork() { administratorGate.signal() }
 
     func run(executablePath: String, arguments: [String]) throws -> ShellCommandResult {
         if executablePath == "/usr/bin/sudo" {
@@ -899,7 +933,17 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
     }
 
     func runAsAdministrator(shellScript: String, prompt: String) throws -> ShellCommandResult {
-        try fake.runAsAdministrator(shellScript: shellScript, prompt: prompt)
+        let shouldWait = lock.withLock {
+            guard holdAdministratorWork else { return false }
+            holdAdministratorWork = false
+            waitingOnAdministratorWork = true
+            return true
+        }
+        if shouldWait {
+            _ = administratorGate.wait(timeout: .now() + 5)
+            lock.withLock { waitingOnAdministratorWork = false }
+        }
+        return try fake.runAsAdministrator(shellScript: shellScript, prompt: prompt)
     }
 }
 
