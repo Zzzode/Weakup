@@ -994,7 +994,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         case ClosedLidPrivilegedHelper.ExitCode.restoreNotConfirmed.rawValue:
             .sleepSettingStillDisabled
         case ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue:
-            .recoveryMarkerNotRemoved
+            .helperRejectedRequest
         case ClosedLidPrivilegedHelper.ExitCode.invalidInvocation.rawValue:
             .helperRejectedRequest
         default:

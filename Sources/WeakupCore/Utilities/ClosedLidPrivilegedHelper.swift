@@ -213,11 +213,16 @@ public enum ClosedLidPrivilegedHelper {
                 :
             else
                 CODE=$?
-                rollback_acquire
+                if STATE=$(read_state) && [ "$STATE" = "disabled" ]; then
+                    rollback_acquire
+                fi
                 exit "$CODE"
             fi
-            if ! STATE=$(read_state); then rollback_acquire; exit 67; fi
-            if [ "$STATE" != "enabled" ]; then rollback_acquire; exit 71; fi
+            if ! STATE=$(read_state); then exit 67; fi
+            if [ "$STATE" != "enabled" ]; then
+                if [ "$STATE" = "disabled" ]; then rollback_acquire; fi
+                exit 71
+            fi
             exit 0
         fi
 

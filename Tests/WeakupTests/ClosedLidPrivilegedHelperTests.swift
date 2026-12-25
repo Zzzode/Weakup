@@ -17,6 +17,8 @@ struct ClosedLidPrivilegedHelperTests {
         let holdFile: URL
         let releaseFile: URL
         let failEnableFile: URL
+        let failEnableAfterWriteFile: URL
+        let ignoreEnableFile: URL
         let failDisableFile: URL
         let ignoreDisableFile: URL
         let rawOutputFile: URL
@@ -42,6 +44,8 @@ struct ClosedLidPrivilegedHelperTests {
             holdFile: root.appendingPathComponent("hold"),
             releaseFile: root.appendingPathComponent("release"),
             failEnableFile: root.appendingPathComponent("fail-enable"),
+            failEnableAfterWriteFile: root.appendingPathComponent("fail-enable-after-write"),
+            ignoreEnableFile: root.appendingPathComponent("ignore-enable"),
             failDisableFile: root.appendingPathComponent("fail-disable"),
             ignoreDisableFile: root.appendingPathComponent("ignore-disable"),
             rawOutputFile: root.appendingPathComponent("raw-output")
@@ -67,6 +71,14 @@ struct ClosedLidPrivilegedHelperTests {
                 exit 1
             fi
             /usr/bin/printf '1' > \#(quote(harness.stateFile.path))
+            if [ -f \#(quote(harness.failEnableAfterWriteFile.path)) ]; then
+                /bin/echo 'pmset: failed after setting SleepDisabled' >&2
+                exit 1
+            fi
+            if [ -f \#(quote(harness.ignoreEnableFile.path)) ]; then
+                /usr/bin/printf '0' > \#(quote(harness.stateFile.path))
+                exit 0
+            fi
             if [ -f \#(quote(harness.holdFile.path)) ]; then
                 : > \#(quote(harness.startedFile.path))
                 while [ ! -f \#(quote(harness.releaseFile.path)) ]; do /bin/sleep 0.02; done
@@ -312,6 +324,39 @@ struct ClosedLidPrivilegedHelperTests {
 
         try FileManager.default.removeItem(at: harness.ignoreDisableFile)
         #expect(try run(.release, on: harness) == 0)
+        #expect(try !state(harness))
+        #expect(try leaseStatus(harness) == nil)
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
+    }
+
+    @Test
+    func `An enable that fails after changing the flag keeps ownership for recovery`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        #expect(try run(.begin, on: harness) == 0)
+        try Data().write(to: harness.failEnableAfterWriteFile)
+
+        #expect(try run(.acquire, on: harness) != 0)
+        #expect(try state(harness))
+        #expect(try leaseStatus(harness) == "active")
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
+
+        try FileManager.default.removeItem(at: harness.failEnableAfterWriteFile)
+        #expect(try run(.release, on: harness) == 0)
+        #expect(try !state(harness))
+        #expect(try leaseStatus(harness) == nil)
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
+    }
+
+    @Test
+    func `An enable whose read-back is not confirmed rolls back only after confirming disabled`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try Data().write(to: harness.ignoreEnableFile)
+        #expect(try run(.begin, on: harness) == 0)
+
+        #expect(try run(.acquire, on: harness)
+            == ClosedLidPrivilegedHelper.ExitCode.enableNotConfirmed.rawValue)
         #expect(try !state(harness))
         #expect(try leaseStatus(harness) == nil)
         #expect(!FileManager.default.fileExists(atPath: harness.owner.path))

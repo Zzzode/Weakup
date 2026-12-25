@@ -664,6 +664,24 @@ struct ClosedLidSleepManagerTests {
     }
 
     @Test
+    func `A helper rejection before sleep restoration is not reported as restored sleep`() async {
+        let fixture = makeFixture()
+        defer { clean(fixture) }
+        #expect(await fixture.manager.authorize())
+        fixture.manager.setEnabled(true)
+        fixture.manager.setSleepPreventionActive(true)
+        #expect(await waitUntil { fixture.manager.isApplied })
+
+        fixture.executor.failNextRelease(with: ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue)
+        fixture.manager.setSleepPreventionActive(false)
+        #expect(await waitUntil {
+            fixture.manager.lastError == .restoreFailed(.helperRejectedRequest)
+        })
+        #expect(fixture.manager.hasPendingRestore)
+        #expect(fixture.fake.isSleepDisabled)
+    }
+
+    @Test
     func `Malformed, missing and conflicting SleepDisabled reads are distinguished`() {
         #expect(ClosedLidSleepManager.parseSleepDisabled("SleepDisabled 1\n") == .enabled)
         #expect(ClosedLidSleepManager.parseSleepDisabled("SleepDisabled\t0\n") == .disabled)
@@ -688,6 +706,7 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
     private var rejectClear = false
     private var rejectAcquireWriteEnabled = false
     private var probes: [String] = []
+    private var releaseFailureExitCode: Int32?
     var journalToClear: URL?
 
     init(fake: FakeClosedLidSystem) { self.fake = fake }
@@ -696,6 +715,10 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
     var probedOperations: [String] { lock.withLock { probes } }
 
     func rejectRestoreProbe() { lock.withLock { rejectClear = true } }
+    func failNextRelease(with exitCode: Int32) {
+        lock.withLock { releaseFailureExitCode = exitCode }
+    }
+
     func rejectAcquireWrite() { lock.withLock { rejectAcquireWriteEnabled = true } }
 
     func holdEnableAndFailNextRead(failRead: Bool = true) {
@@ -728,6 +751,13 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
             }
             if operation == .acquire, lock.withLock({ rejectAcquireWriteEnabled }) {
                 return ShellCommandResult(exitCode: 1, stdout: "", stderr: "sudo: a password is required")
+            }
+            let releaseFailure = lock.withLock { () -> Int32? in
+                defer { releaseFailureExitCode = nil }
+                return releaseFailureExitCode
+            }
+            if operation == .release, let code = releaseFailure {
+                return ShellCommandResult(exitCode: code, stdout: "", stderr: "")
             }
             if operation == .acquire {
                 let shouldWait = lock.withLock {
