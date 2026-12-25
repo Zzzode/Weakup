@@ -144,6 +144,42 @@ public enum ClosedLidPrivilegedHelper {
             if [ -e "$OWNER_PATH" ] && [ ! -f "$OWNER_PATH" ]; then exit 69; fi
         }
 
+        read_state() {
+            if ! OUTPUT=$("$PMSET_PATH" -g); then
+                return 67
+            fi
+            STATE=$(/usr/bin/printf '%s\n' "$OUTPUT" | /usr/bin/awk '
+            BEGIN { state = "unknown"; seen = 0; invalid = 0; header = 0; live = 0 }
+            {
+                line = $0
+                sub(/^[ \t]+/, "", line)
+                sub(/[ \t\r]+$/, "", line)
+                n = split(line, fields, /[ \t]+/)
+                if (fields[1] == "SleepDisabled") {
+                    if (n != 2 || seen) { invalid = 1; next }
+                    seen = 1
+                    if (fields[2] == "1") state = "enabled"
+                    else if (fields[2] == "0") state = "disabled"
+                    else invalid = 1
+                } else if (line == "Currently in use:") {
+                    header = NR
+                } else if (header > 0 && n >= 2 && fields[1] == "sleep" && fields[2] ~ /^[0-9]+$/) {
+                    live = 1
+                }
+            }
+            END {
+                if (invalid) print "unknown"
+                else if (seen) print state
+                else if (header > 0 && live) print "disabled"
+                else print "unknown"
+            }
+            ')
+            case "$STATE" in
+                enabled|disabled) /usr/bin/printf '%s\n' "$STATE" ;;
+                *) return 67 ;;
+            esac
+        }
+
         ensure_state_dirs
         if [ -L "$BOOT_FILE" ] || { [ -e "$BOOT_FILE" ] && [ ! -f "$BOOT_FILE" ]; }; then exit 69; fi
         if ! BOOT_ID=$(\#(bootIdentityCommand)); then exit 69; fi
@@ -152,6 +188,23 @@ public enum ClosedLidPrivilegedHelper {
             if ! OLD_BOOT=$(/usr/bin/head -n 1 "$BOOT_FILE"); then exit 69; fi
         fi
         if [ "$OLD_BOOT" != "$BOOT_ID" ]; then
+            # pmset disablesleep can persist across a reboot. If Weakup owned
+            # the flag before the reboot, restore it under the lock before
+            # discarding the owner/session evidence. Never discard ownership
+            # on an unreadable or unconfirmed state.
+            if [ -f "$OWNER_PATH" ]; then
+                if ! STATE=$(read_state); then exit 67; fi
+                if [ "$STATE" = "enabled" ]; then
+                    if "$PMSET_PATH" -a disablesleep 0; then
+                        :
+                    else
+                        CODE=$?
+                        exit "$CODE"
+                    fi
+                    if ! STATE=$(read_state); then exit 67; fi
+                    if [ "$STATE" != "disabled" ]; then exit 68; fi
+                fi
+            fi
             for FILE in "$SESSIONS_DIR"/*; do
                 if [ -f "$FILE" ]; then /bin/rm -f "$FILE" || exit 69; fi
             done
@@ -200,42 +253,6 @@ public enum ClosedLidPrivilegedHelper {
             fi
             exit 0
         fi
-
-        read_state() {
-            if ! OUTPUT=$("$PMSET_PATH" -g); then
-                return 67
-            fi
-            STATE=$(/usr/bin/printf '%s\n' "$OUTPUT" | /usr/bin/awk '
-            BEGIN { state = "unknown"; seen = 0; invalid = 0; header = 0; live = 0 }
-            {
-                line = $0
-                sub(/^[ \t]+/, "", line)
-                sub(/[ \t\r]+$/, "", line)
-                n = split(line, fields, /[ \t]+/)
-                if (fields[1] == "SleepDisabled") {
-                    if (n != 2 || seen) { invalid = 1; next }
-                    seen = 1
-                    if (fields[2] == "1") state = "enabled"
-                    else if (fields[2] == "0") state = "disabled"
-                    else invalid = 1
-                } else if (line == "Currently in use:") {
-                    header = NR
-                } else if (header > 0 && n >= 2 && fields[1] == "sleep" && fields[2] ~ /^[0-9]+$/) {
-                    live = 1
-                }
-            }
-            END {
-                if (invalid) print "unknown"
-                else if (seen) print state
-                else if (header > 0 && live) print "disabled"
-                else print "unknown"
-            }
-            ')
-            case "$STATE" in
-                enabled|disabled) /usr/bin/printf '%s\n' "$STATE" ;;
-                *) return 67 ;;
-            esac
-        }
 
         rollback_acquire() {
             /bin/rm -f "$JOURNAL_PATH" || return 69

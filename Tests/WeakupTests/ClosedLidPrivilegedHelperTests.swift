@@ -592,6 +592,46 @@ struct ClosedLidPrivilegedHelperTests {
     }
 
     @Test
+    func `A reboot that preserves SleepDisabled restores owned state before expiring sessions`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.acquire, on: harness) == 0)
+        #expect(try state(harness))
+        try Data("boot-2\n".utf8).write(to: harness.bootFile)
+
+        #expect(try run(.release, on: harness) == 0)
+        #expect(try !state(harness), "A reboot must not discard Weakup ownership while SleepDisabled persists")
+        #expect(try leaseStatus(harness) == nil)
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
+        #expect(try log(harness) == ["apply", "restore"])
+    }
+
+    @Test
+    func `A failed reboot restore retains ownership and session evidence for retry`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.acquire, on: harness) == 0)
+        try Data("boot-2\n".utf8).write(to: harness.bootFile)
+        try Data().write(to: harness.failDisableFile)
+
+        #expect(try run(.release, on: harness) != 0)
+        #expect(try state(harness))
+        #expect(try leaseStatus(harness) == "active")
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
+        let stateBoot = harness.journal.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("boot")
+        #expect(try String(contentsOf: stateBoot, encoding: .utf8) == "boot-1\n")
+
+        try FileManager.default.removeItem(at: harness.failDisableFile)
+        #expect(try run(.release, on: harness) == 0)
+        #expect(try !state(harness))
+        #expect(try leaseStatus(harness) == nil)
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
+    }
+
+    @Test
     func `Helper, rule and session paths are distinct per UID and state is outside the user's home`() {
         let firstHelper = ClosedLidPrivilegedHelper.helperPath(forUser: 501)
         let secondHelper = ClosedLidPrivilegedHelper.helperPath(forUser: 502)
