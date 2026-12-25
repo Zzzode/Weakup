@@ -173,7 +173,7 @@
 "closed_lid_verification_failed" = "잠자기 설정이 적용되지 않았습니다: %@";
 "closed_lid_restore_failed" = "일반 잠자기 설정을 복원할 수 없습니다: %@";
 "closed_lid_remove_authorization" = "승인 제거";
-"closed_lid_remove_authorization_confirm" = "덮개 닫힘 잠자기 방지용 관리자 승인을 제거할까요? 비밀번호 없는 pmset 권한이 삭제됩니다.";
+"closed_lid_remove_authorization_confirm" = "덮개 닫힘 잠자기 방지용 관리자 승인을 제거할까요? 범위가 제한된 도우미 승인이 삭제됩니다.";
 "closed_lid_applying" = "잠자기 설정을 적용하는 중…";
 "closed_lid_detail_missing_sleep_setting" = "pmset이 읽을 수 있는 잠자기 설정을 보고하지 않았습니다.";
 "closed_lid_detail_sleep_not_confirmed" = "macOS가 잠자기 설정이 적용되었음을 확인하지 못했습니다.";

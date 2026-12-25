@@ -173,7 +173,7 @@
 "closed_lid_verification_failed" = "スリープ設定が反映されませんでした：%@";
 "closed_lid_restore_failed" = "通常のスリープ設定に戻せませんでした：%@";
 "closed_lid_remove_authorization" = "認証を削除";
-"closed_lid_remove_authorization_confirm" = "蓋を閉じた状態のスリープ防止の管理者認証を削除しますか？パスワード不要の pmset 権限が削除されます。";
+"closed_lid_remove_authorization_confirm" = "蓋を閉じた状態のスリープ防止の管理者認証を削除しますか？限定されたヘルパーの認証が削除されます。";
 "closed_lid_applying" = "スリープ設定を適用しています…";
 "closed_lid_detail_missing_sleep_setting" = "pmset から読み取り可能なスリープ設定が返されませんでした。";
 "closed_lid_detail_sleep_not_confirmed" = "macOS でスリープ設定の反映を確認できませんでした。";

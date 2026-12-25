@@ -173,7 +173,7 @@
 "closed_lid_verification_failed" = "The sleep setting did not take effect: %@";
 "closed_lid_restore_failed" = "Could not restore normal sleep: %@";
 "closed_lid_remove_authorization" = "Remove Authorization";
-"closed_lid_remove_authorization_confirm" = "Remove the administrator authorization for closed-lid sleep prevention? The password-free pmset permission will be deleted.";
+"closed_lid_remove_authorization_confirm" = "Remove the administrator authorization for closed-lid sleep prevention? The scoped helper authorization will be deleted.";
 "closed_lid_applying" = "Applying the sleep setting…";
 "closed_lid_detail_missing_sleep_setting" = "pmset did not report a readable sleep setting.";
 "closed_lid_detail_sleep_not_confirmed" = "macOS did not confirm that the sleep setting took effect.";

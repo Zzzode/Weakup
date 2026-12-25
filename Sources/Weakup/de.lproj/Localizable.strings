@@ -173,7 +173,7 @@
 "closed_lid_verification_failed" = "Die Ruhezustandseinstellung wurde nicht wirksam: %@";
 "closed_lid_restore_failed" = "Normaler Ruhezustand konnte nicht wiederhergestellt werden: %@";
 "closed_lid_remove_authorization" = "Autorisierung entfernen";
-"closed_lid_remove_authorization_confirm" = "Administratorautorisierung für die Ruhezustandsverhinderung bei geschlossenem Deckel entfernen? Die passwortfreie pmset-Berechtigung wird gelöscht.";
+"closed_lid_remove_authorization_confirm" = "Administratorautorisierung für die Ruhezustandsverhinderung bei geschlossenem Deckel entfernen? Die eingeschränkte Helferautorisierung wird gelöscht.";
 "closed_lid_applying" = "Ruhezustandseinstellung wird angewendet…";
 "closed_lid_detail_missing_sleep_setting" = "pmset hat keine lesbare Ruhezustandseinstellung gemeldet.";
 "closed_lid_detail_sleep_not_confirmed" = "macOS hat nicht bestätigt, dass die Ruhezustandseinstellung wirksam wurde.";

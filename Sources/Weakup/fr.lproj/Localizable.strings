@@ -173,7 +173,7 @@
 "closed_lid_verification_failed" = "Le réglage de veille n’a pas pris effet : %@";
 "closed_lid_restore_failed" = "Impossible de rétablir la veille normale : %@";
 "closed_lid_remove_authorization" = "Supprimer l’autorisation";
-"closed_lid_remove_authorization_confirm" = "Supprimer l’autorisation administrateur pour la prévention de veille capot fermé ? L’autorisation pmset sans mot de passe sera supprimée.";
+"closed_lid_remove_authorization_confirm" = "Supprimer l’autorisation administrateur pour la prévention de veille capot fermé ? L’autorisation limitée du programme d’assistance sera supprimée.";
 "closed_lid_applying" = "Application du réglage de veille…";
 "closed_lid_detail_missing_sleep_setting" = "pmset n’a pas renvoyé de réglage de veille lisible.";
 "closed_lid_detail_sleep_not_confirmed" = "macOS n’a pas confirmé la prise en compte du réglage de veille.";

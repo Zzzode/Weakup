@@ -173,7 +173,7 @@
 "closed_lid_verification_failed" = "睡眠設定未生效：%@";
 "closed_lid_restore_failed" = "無法還原正常睡眠：%@";
 "closed_lid_remove_authorization" = "移除授權";
-"closed_lid_remove_authorization_confirm" = "要移除「闔蓋防睡眠」的管理員授權嗎？免密碼的 pmset 權限將被刪除。";
+"closed_lid_remove_authorization_confirm" = "要移除「闔蓋防睡眠」的管理員授權嗎？將刪除限定範圍的輔助工具授權。";
 "closed_lid_applying" = "正在套用睡眠設定…";
 "closed_lid_detail_missing_sleep_setting" = "pmset 未回報可讀取的睡眠設定。";
 "closed_lid_detail_sleep_not_confirmed" = "macOS 未確認睡眠設定已生效。";

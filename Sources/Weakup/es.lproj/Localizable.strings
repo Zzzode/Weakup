@@ -173,7 +173,7 @@
 "closed_lid_verification_failed" = "El ajuste de suspensión no surtió efecto: %@";
 "closed_lid_restore_failed" = "No se pudo restaurar la suspensión normal: %@";
 "closed_lid_remove_authorization" = "Eliminar autorización";
-"closed_lid_remove_authorization_confirm" = "¿Eliminar la autorización de administrador para la prevención de suspensión con la tapa cerrada? Se borrará el permiso de pmset sin contraseña.";
+"closed_lid_remove_authorization_confirm" = "¿Eliminar la autorización de administrador para la prevención de suspensión con la tapa cerrada? Se borrará la autorización limitada del asistente.";
 "closed_lid_applying" = "Aplicando el ajuste de suspensión…";
 "closed_lid_detail_missing_sleep_setting" = "pmset no informó de un ajuste de suspensión que se pueda leer.";
 "closed_lid_detail_sleep_not_confirmed" = "macOS no confirmó que el ajuste de suspensión surtiera efecto.";
