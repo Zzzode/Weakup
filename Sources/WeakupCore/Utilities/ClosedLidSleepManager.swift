@@ -728,6 +728,9 @@ public final class ClosedLidSleepManager: ObservableObject {
         if !interactive {
             guard await ensureSessionTokenRegistered() else { return false }
         }
+        if let recoveryJournal, let existingToken = Self.readSessionToken(from: recoveryJournal) {
+            activeSessionToken = existingToken
+        }
 
         // Always acquire the helper lock before deciding the flag is already
         // normal. Reading it without the lock could clear the journal while a
@@ -1117,9 +1120,10 @@ public final class ClosedLidSleepManager: ObservableObject {
         -> String
     {
         let resolvedHelperPath = helperPath ?? ClosedLidPrivilegedHelper.helperPath(forUser: userID)
+        let resolvedJournalPath = journalPath ?? ClosedLidPrivilegedHelper.recoveryJournal(forUser: userID).path
         let helperSource = ClosedLidPrivilegedHelper.scriptSource(
             userID: userID,
-            journalPath: journalPath ?? ClosedLidPrivilegedHelper.recoveryJournal(forUser: userID).path,
+            journalPath: resolvedJournalPath,
             helperPath: resolvedHelperPath
         )
         let encodedHelper = Data(helperSource.utf8).base64EncodedString()
@@ -1130,6 +1134,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         umask 077
         HELPER=\(shellLiteral(resolvedHelperPath))
         HELPER_DIR=\(shellLiteral(helperDirectory))
+        JOURNAL=\(shellLiteral(resolvedJournalPath))
         OWNER=\(shellLiteral(helperOwner))
         if [ -L "$HELPER_DIR" ]; then exit 1; fi
         if [ ! -d "$HELPER_DIR" ]; then
@@ -1146,7 +1151,12 @@ public final class ClosedLidSleepManager: ObservableObject {
         /bin/chmod 0755 "$HELPER_FILE"
         /bin/mv -f "$HELPER_FILE" "$HELPER"
         /usr/bin/printf '%s\n' \(shellLiteral(sessionToken)) | "$HELPER" register \(userID)
-        /usr/bin/printf '%s\n' \(shellLiteral(previousToken)) | "$HELPER" release \(userID)
+        RELEASE_TOKEN=\(shellLiteral(previousToken))
+        if [ -f "$JOURNAL" ]; then
+            if ! JOURNAL_TOKEN=$(/usr/bin/sed -n '2p' "$JOURNAL"); then exit 1; fi
+            if [ -n "$JOURNAL_TOKEN" ]; then RELEASE_TOKEN="$JOURNAL_TOKEN"; fi
+        fi
+        /usr/bin/printf '%s\n' "$RELEASE_TOKEN" | "$HELPER" release \(userID)
         """
     }
 

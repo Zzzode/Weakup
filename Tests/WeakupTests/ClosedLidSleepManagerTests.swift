@@ -374,6 +374,42 @@ struct ClosedLidSleepManagerTests {
     }
 
     @Test
+    func `Startup recovery re-reads a journal created before registration`() async throws {
+        let suiteName = "WeakupClosedLidTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(true, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "WeakupStartupTokenTests.\(UUID().uuidString)", isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journal = root.appendingPathComponent("state/sessions/501")
+        let oldToken = "old-session-token-0001"
+        let newToken = "new-session-token-0002"
+        let executor = TokenAwareClosedLidExecutor(journal: journal)
+        let manager = ClosedLidSleepManager(
+            executor: executor,
+            defaults: defaults,
+            recoveryJournal: journal,
+            sessionToken: newToken
+        )
+        try FileManager.default.createDirectory(
+            at: journal.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        // A delayed old-generation begin creates its journal after the new
+        // manager initialized (when the file was absent) but before register.
+        try Data("active\n\(oldToken)\n".utf8).write(to: journal)
+        executor.setSleepDisabled(true)
+
+        manager.bootstrap()
+        #expect(await waitUntil { !manager.hasPendingRestore })
+        #expect(!FileManager.default.fileExists(atPath: journal.path))
+        #expect(!executor.sleepDisabled)
+        #expect(executor.releasedTokens == [oldToken])
+        #expect(manager.lastError == nil)
+    }
+
+    @Test
     func `A failed begin does not leave a spurious pending restore`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
@@ -945,6 +981,73 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
             lock.withLock { waitingOnAdministratorWork = false }
         }
         return try fake.runAsAdministrator(shellScript: shellScript, prompt: prompt)
+    }
+}
+
+/// Minimal token-aware helper model for the startup journal-ordering test.
+private final class TokenAwareClosedLidExecutor: ShellCommandExecuting, @unchecked Sendable {
+    private let journal: URL
+    private let lock = NSLock()
+    private var _sleepDisabled = false
+    private var _releasedTokens: [String] = []
+
+    init(journal: URL) { self.journal = journal }
+
+    var sleepDisabled: Bool { lock.withLock { _sleepDisabled } }
+    var releasedTokens: [String] { lock.withLock { _releasedTokens } }
+
+    func setSleepDisabled(_ value: Bool) {
+        lock.withLock { _sleepDisabled = value }
+    }
+
+    func run(executablePath: String, arguments: [String]) throws -> ShellCommandResult {
+        try run(executablePath: executablePath, arguments: arguments, standardInput: nil)
+    }
+
+    func run(
+        executablePath: String,
+        arguments: [String],
+        standardInput: String?
+    ) throws
+        -> ShellCommandResult
+    {
+        if executablePath == "/usr/bin/pmset" {
+            let output = "System-wide power settings:\n SleepDisabled\t\t\(sleepDisabled ? 1 : 0)\n"
+            return ShellCommandResult(exitCode: 0, stdout: output, stderr: "")
+        }
+        guard
+            executablePath == "/usr/bin/sudo",
+            let index = arguments.firstIndex(of: ClosedLidPrivilegedHelper.helperPath(forUser: getuid())),
+            arguments.indices.contains(index + 1),
+            let operation = ClosedLidPrivilegedHelper.Operation(rawValue: arguments[index + 1]) else
+        {
+            return ShellCommandResult(exitCode: 127, stdout: "", stderr: "unexpected command")
+        }
+        if arguments.contains("-l") || operation == .probe || operation == .register {
+            return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
+        }
+        guard operation == .release else {
+            return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
+        }
+        let token = standardInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        lock.lock()
+        defer { lock.unlock() }
+        _releasedTokens.append(token)
+        guard let contents = try? String(contentsOf: journal, encoding: .utf8) else {
+            return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
+        }
+        let lines = contents.split(separator: "\n", omittingEmptySubsequences: false)
+        let fileToken = lines.count >= 2 ? String(lines[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        guard token == fileToken else {
+            return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
+        }
+        try? FileManager.default.removeItem(at: journal)
+        _sleepDisabled = false
+        return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
+    }
+
+    func runAsAdministrator(shellScript: String, prompt: String) throws -> ShellCommandResult {
+        ShellCommandResult(exitCode: 1, stdout: "", stderr: "not used")
     }
 }
 
