@@ -700,7 +700,8 @@ public final class ClosedLidSleepManager: ObservableObject {
             let wasAuthorized = isAuthorized
             if Self.looksLikeAuthorizationFailure(result) {
                 isAuthorized = false
-                hasManagedAuthorization = defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
+                hasManagedAuthorization = Self.managedAuthorizationArtifactExists()
+                    || defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
             }
             lastError = .restoreFailed(Self.helperDetail(from: result))
             if wasAuthorized {
@@ -728,7 +729,8 @@ public final class ClosedLidSleepManager: ObservableObject {
             guard result.exitCode == 0 else {
                 if Self.looksLikeAuthorizationFailure(result) {
                     isAuthorized = false
-                    hasManagedAuthorization = defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
+                    hasManagedAuthorization = Self.managedAuthorizationArtifactExists()
+                        || defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
                     lastError = .notAuthorized
                 } else {
                     lastError = .commandFailed(Self.helperDetail(from: result))
