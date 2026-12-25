@@ -160,7 +160,7 @@
 "closed_lid_quit_restore_detail" = "Mac の蓋を閉じても動作し続ける場合があります。Weakup を開き直し、設定で「通常のスリープに戻す」を選んでください。";
 "closed_lid_sleep" = "蓋を閉じてもスリープしない";
 "closed_lid_sleep_description" = "pmset でシステムのスリープを無効にし、蓋を閉じても Mac が動き続けるようにします。初回のみ管理者認証が必要で、スリープ防止を停止すると元に戻ります。";
-"closed_lid_authorization_prompt" = "Weakup が蓋を閉じた状態のスリープ設定を切り替えるために、管理者権限を一度だけ要求します。パスワードは macOS が処理し、Weakup は保存しません。";
+"closed_lid_authorization_prompt" = "Weakup が蓋を閉じた状態のスリープ設定を変更できる限定ヘルパーをインストールするために、管理者権限を一度だけ要求します。パスワードは macOS が処理し、Weakup は保存しません。";
 "closed_lid_remove_authorization_prompt" = "Weakup が追加した蓋を閉じた状態のスリープ防止用の管理者権限を削除します。";
 "closed_lid_authorizing" = "管理者認証を待っています…";
 "closed_lid_authorized_idle" = "認証済み — スリープ防止をオンにすると有効になります";

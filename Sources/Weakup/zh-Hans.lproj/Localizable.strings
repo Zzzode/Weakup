@@ -160,7 +160,7 @@
 "closed_lid_quit_restore_detail" = "你的 Mac 合盖后可能仍然保持运行。请重新打开 Weakup，在设置中选择「恢复正常休眠」。";
 "closed_lid_sleep" = "合盖时保持唤醒";
 "closed_lid_sleep_description" = "使用 pmset 关闭系统睡眠，让 Mac 在合盖后继续运行。需要一次性管理员授权，停止防休眠时会恢复系统设置。";
-"closed_lid_authorization_prompt" = "Weakup 需要一次性管理员权限，以允许切换“合盖时保持唤醒”设置。密码由 macOS 处理，Weakup 不会存储。";
+"closed_lid_authorization_prompt" = "Weakup 需要一次性管理员权限，以安装一个仅能更改“合盖时保持唤醒”设置的受限辅助工具。密码由 macOS 处理，Weakup 不会存储。";
 "closed_lid_remove_authorization_prompt" = "Weakup 将移除它为合盖防休眠添加的管理员授权。";
 "closed_lid_authorizing" = "正在等待管理员授权…";
 "closed_lid_authorized_idle" = "已授权 — 开启防休眠后生效";

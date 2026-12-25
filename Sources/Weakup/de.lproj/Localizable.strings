@@ -160,7 +160,7 @@
 "closed_lid_quit_restore_detail" = "Dein Mac bleibt möglicherweise bei geschlossenem Deckel wach. Öffne Weakup erneut und wähle in den Einstellungen „Ruhezustand wiederherstellen“.";
 "closed_lid_sleep" = "Bei geschlossenem Deckel wach bleiben";
 "closed_lid_sleep_description" = "Deaktiviert den Systemruhezustand mit pmset, damit dein Mac bei geschlossenem Deckel weiterläuft. Erfordert eine einmalige Administratorautorisierung und wird beim Beenden der Ruhezustandsverhinderung zurückgesetzt.";
-"closed_lid_authorization_prompt" = "Weakup benötigt einmalig Administratorberechtigung, um die Einstellung „Bei geschlossenem Deckel wach bleiben“ umschalten zu dürfen. Dein Passwort wird von macOS verarbeitet und nie von Weakup gespeichert.";
+"closed_lid_authorization_prompt" = "Weakup benötigt einmalig Administratorberechtigung, um einen eingeschränkten Helfer zu installieren, der die Einstellung „Bei geschlossenem Deckel wach bleiben“ ändern kann. Dein Passwort wird von macOS verarbeitet und nie von Weakup gespeichert.";
 "closed_lid_remove_authorization_prompt" = "Weakup entfernt die Administratorberechtigung, die es für die Ruhezustandsverhinderung bei geschlossenem Deckel hinzugefügt hat.";
 "closed_lid_authorizing" = "Warte auf Administratorautorisierung…";
 "closed_lid_authorized_idle" = "Autorisiert – wird wirksam, wenn die Ruhezustandsverhinderung aktiv ist";

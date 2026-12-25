@@ -160,7 +160,7 @@
 "closed_lid_quit_restore_detail" = "你的 Mac 闔上上蓋後可能仍保持運作。請重新開啟 Weakup，在設定中選擇「恢復正常睡眠」。";
 "closed_lid_sleep" = "闔蓋時保持喚醒";
 "closed_lid_sleep_description" = "使用 pmset 停用系統睡眠，讓 Mac 在闔蓋後繼續運作。需要一次性管理員授權，停止防睡眠時會還原系統設定。";
-"closed_lid_authorization_prompt" = "Weakup 需要一次性管理員權限，以允許切換「闔蓋時保持喚醒」設定。密碼由 macOS 處理，Weakup 不會儲存。";
+"closed_lid_authorization_prompt" = "Weakup 需要一次性管理員權限，以安裝一個僅能變更「闔蓋時保持喚醒」設定的受限輔助工具。密碼由 macOS 處理，Weakup 不會儲存。";
 "closed_lid_remove_authorization_prompt" = "Weakup 將移除它為闔蓋防睡眠新增的管理員授權。";
 "closed_lid_authorizing" = "正在等待管理員授權…";
 "closed_lid_authorized_idle" = "已授權 — 開啟防睡眠後生效";

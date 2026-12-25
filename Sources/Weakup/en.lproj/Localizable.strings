@@ -160,7 +160,7 @@
 "closed_lid_quit_restore_detail" = "Your Mac may stay awake with the lid closed. Reopen Weakup and choose Restore Normal Sleep in Settings.";
 "closed_lid_sleep" = "Keep Awake With Lid Closed";
 "closed_lid_sleep_description" = "Uses pmset to disable system sleep so your Mac keeps running when the lid is closed. Requires a one-time administrator authorization and is restored when sleep prevention stops.";
-"closed_lid_authorization_prompt" = "Weakup needs administrator permission once to allow toggling the closed-lid sleep setting. Your password is handled by macOS and is never stored by Weakup.";
+"closed_lid_authorization_prompt" = "Weakup needs administrator permission once to install a restricted helper that can change the closed-lid sleep setting. Your password is handled by macOS and is never stored by Weakup.";
 "closed_lid_remove_authorization_prompt" = "Weakup will remove the administrator permission it added for closed-lid sleep prevention.";
 "closed_lid_authorizing" = "Waiting for administrator authorization…";
 "closed_lid_authorized_idle" = "Authorized — takes effect when sleep prevention is on";

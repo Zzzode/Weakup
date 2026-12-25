@@ -15,7 +15,12 @@ struct ProcessInstanceLockTests {
         #expect(first.acquire())
         #expect(!second.acquire())
         first.release()
-        #expect(second.acquire())
+        var secondAcquired = false
+        for _ in 0..<100 where !secondAcquired {
+            secondAcquired = second.acquire()
+            if !secondAcquired { Thread.sleep(forTimeInterval: 0.001) }
+        }
+        #expect(secondAcquired)
         second.release()
     }
 

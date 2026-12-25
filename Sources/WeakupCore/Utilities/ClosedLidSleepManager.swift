@@ -207,22 +207,27 @@ public enum ClosedLidFailureDetail: Equatable, Sendable {
 /// flag, which requires root.
 ///
 /// To avoid prompting for a password on every toggle, this manager installs a
-/// tightly scoped sudoers rule with a single native administrator dialog:
+/// fixed, root-owned shell helper and a tightly scoped sudoers rule with a
+/// single native administrator dialog:
 ///
 /// ```
-/// #501 ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1
+/// #501 ALL=(root) NOPASSWD: <helper> begin 501, <helper> acquire 501,
+///     <helper> release 501, <helper> register 501, <helper> probe 501
 /// ```
 ///
-/// The rule is written to `/etc/sudoers.d/weakup-disablesleep-<uid>` owned by
-/// `root:wheel` with mode `0440`, and is validated with `visudo` before
-/// installation. Effective permission is verified afterwards. Weakup invokes
-/// `sudo` with a literal argument array, so no shell is involved and no other
-/// `pmset` arguments can match the rule.
+/// The helper is `/Library/PrivilegedHelperTools/com.weakup.closed-lid-helper-<uid>`;
+/// the rule is `/etc/sudoers.d/weakup-disablesleep-<uid>`, owned by
+/// `root:wheel` with mode `0440` and validated with `visudo` before
+/// installation. Weakup invokes `sudo` with a literal argument array, and the
+/// helper validates its embedded UID, session token and operation before
+/// running `pmset` under a shared lock. The rule never grants direct `pmset`
+/// access. Effective permission is verified with a read-only helper probe.
 ///
 /// The setting only affects the machine while sleep prevention is active. The
-/// manager journals its own attempts to change the flag and does not claim a
-/// flag already set when applying. A pending journal is recovered on startup.
-/// Other tools can write the same system flag; it carries no owner identity.
+/// helper records Weakup ownership and per-UID sessions under root-owned state
+/// and does not claim a flag already enabled by another tool. Pending sessions
+/// are recovered on startup. Other tools can write the same system flag; the
+/// helper only clears the flag when Weakup owns it and the last session ends.
 @MainActor
 public final class ClosedLidSleepManager: ObservableObject {
     /// The shared manager used by the app.
