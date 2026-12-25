@@ -656,6 +656,38 @@ struct ClosedLidPrivilegedHelperTests {
     }
 
     @Test
+    func `An open stdin pipe does not hold the shared lock while the token is awaited`() async throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.acquire, on: harness) == 0)
+        let blocked = makeHelperProcess(.release, on: harness)
+        let pipe = Pipe()
+        blocked.standardInput = pipe
+        try blocked.run()
+        defer {
+            if blocked.isRunning { blocked.terminate() }
+            try? pipe.fileHandleForWriting.close()
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(blocked.isRunning)
+
+        let normal = makeHelperProcess(.release, on: harness)
+        try launch(normal, token: defaultSessionToken)
+        #expect(await waitForExit(normal, timeout: 1))
+        #expect(normal.terminationStatus == 0)
+        #expect(try !state(harness))
+        #expect(try leaseStatus(harness) == nil)
+        #expect(blocked.isRunning, "The incomplete reader should still be awaiting its token")
+
+        let script = ClosedLidPrivilegedHelper.scriptSource(
+            userID: 501, journalPath: harness.journal.path, helperPath: harness.helper.path
+        )
+        #expect(!script.contains("/usr/bin/lockf"))
+        #expect(script.contains("/usr/bin/shlock"))
+    }
+
+    @Test
     func `Recovery waits for an in-flight helper holding the shared lock`() async throws {
         let harness = try makeHarness()
         defer { clean(harness) }

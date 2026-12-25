@@ -130,34 +130,29 @@ public enum ClosedLidPrivilegedHelper {
         LOCK_PATH=\#(lockFile)
         HELPER_PATH=\#(helper)
         PMSET_PATH=\#(pmset)
-        LOCKED=0
 
         if [ "$#" -ne 2 ]; then exit 64; fi
         MODE="$1"
         USER_ARG="$2"
         case "$MODE" in
             acquire|begin|release|register|probe) ;;
-            locked:acquire) MODE=acquire; LOCKED=1 ;;
-            locked:begin) MODE=begin; LOCKED=1 ;;
-            locked:release) MODE=release; LOCKED=1 ;;
-            locked:register) MODE=register; LOCKED=1 ;;
             *) exit 64 ;;
         esac
         if [ "$USER_ARG" != "$EXPECTED_UID" ]; then exit 64; fi
         if [ "$MODE" = "probe" ]; then exit 0; fi
 
-        if [ "$LOCKED" -eq 0 ]; then
-            exec /usr/bin/lockf -k "$LOCK_PATH" /bin/sh "$HELPER_PATH" "locked:$MODE" "$USER_ARG"
-        fi
-        if [ -L "$STATE_DIR" ] || [ -L "$SESSIONS_DIR" ] || [ -L "$OWNER_PATH" ] \
-            || [ -L "$CURRENT_TOKEN_FILE" ] || [ -L "$RETIRED_DIR" ]; then exit 69; fi
-
         SESSION_TOKEN=''
-        if ! IFS= read -r SESSION_TOKEN; then exit 64; fi
+        if ! IFS= read -r -t 5 -n 64 SESSION_TOKEN; then exit 64; fi
         case "$SESSION_TOKEN" in
             ''|*[!A-Za-z0-9-]*) exit 64 ;;
         esac
         if [ "${#SESSION_TOKEN}" -lt 16 ]; then exit 64; fi
+
+        if [ ! -x /usr/bin/shlock ]; then exit 69; fi
+        while ! /usr/bin/shlock -f "$LOCK_PATH" -p "$$"; do /bin/sleep 0.05; done
+        trap '/bin/rm -f "$LOCK_PATH"' EXIT
+        if [ -L "$STATE_DIR" ] || [ -L "$SESSIONS_DIR" ] || [ -L "$OWNER_PATH" ] \
+            || [ -L "$CURRENT_TOKEN_FILE" ] || [ -L "$RETIRED_DIR" ]; then exit 69; fi
 
         ensure_state_dirs() {
             if [ -e "$STATE_DIR" ] && [ ! -d "$STATE_DIR" ]; then exit 69; fi
