@@ -22,9 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastIsActive = false
     private var didRequestQuitFromMenu = false
     private var isSecondaryInstance = false
+    private let instanceLock = ProcessInstanceLock(path: ProcessInstanceLock.defaultPath())
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if yieldToExistingInstance() {
+        if !instanceLock.acquire() {
             isSecondaryInstance = true
             NSApp.terminate(nil)
             return
@@ -43,15 +44,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if onboardingManager.shouldShowOnboarding {
             showOnboarding()
         }
-    }
-
-    private func yieldToExistingInstance() -> Bool {
-        guard let bundleIdentifier = Bundle.main.bundleIdentifier else { return false }
-        let currentPID = ProcessInfo.processInfo.processIdentifier
-        let otherPIDs = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
-            .filter { !$0.isTerminated && $0.processIdentifier != currentPID }
-            .map(\.processIdentifier)
-        return SingleInstancePolicy.isSecondary(currentPID: currentPID, otherPIDs: otherPIDs)
     }
 
     private func setupStatusBar() {
