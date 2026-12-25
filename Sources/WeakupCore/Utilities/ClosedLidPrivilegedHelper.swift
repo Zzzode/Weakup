@@ -246,8 +246,15 @@ public enum ClosedLidPrivilegedHelper {
         fi
 
         if [ "$MODE" = "register" ]; then
-            if [ ! -f "$LIVE_TOKEN_FILE" ]; then exit 66; fi
-            if ! LIVE_TOKEN=$(/usr/bin/head -n 1 "$LIVE_TOKEN_FILE"); then exit 69; fi
+            exec 9<> "$LIVE_TOKEN_FILE"
+            if [ ! -f /dev/fd/9 ]; then exit 66; fi
+            LIVE_TOKEN=''
+            if ! IFS= read -r -t 5 -n 65 LIVE_TOKEN <&9; then exit 66; fi
+            exec 9>&-
+            case "$LIVE_TOKEN" in
+                ''|*[!A-Za-z0-9-]*) exit 66 ;;
+            esac
+            if [ "${#LIVE_TOKEN}" -lt 16 ] || [ "${#LIVE_TOKEN}" -gt 64 ]; then exit 66; fi
             if [ "$LIVE_TOKEN" != "$SESSION_TOKEN" ]; then exit 66; fi
             if [ -f "$RETIRED_DIR/$SESSION_TOKEN" ]; then exit 66; fi
             CURRENT=''

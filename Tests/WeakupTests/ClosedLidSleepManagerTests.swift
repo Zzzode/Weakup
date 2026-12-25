@@ -410,6 +410,46 @@ struct ClosedLidSleepManagerTests {
     }
 
     @Test
+    func `A failed live-token write is reported and retried before recovery`() async throws {
+        let fixture = makeFixture()
+        defer { clean(fixture) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "WeakupLiveTokenWriteTests.\(UUID().uuidString)", isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let blocker = root.appendingPathComponent("blocker")
+        try Data().write(to: blocker)
+        let liveToken = root.appendingPathComponent("blocker/instance-token")
+        fixture.defaults.set(true, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
+        fixture.fake.setInitial(sleepDisabled: true, authorized: true)
+        let manager = ClosedLidSleepManager(
+            executor: fixture.executor,
+            defaults: fixture.defaults,
+            recoveryJournal: nil,
+            sessionToken: "new-session-token-0002",
+            liveTokenPath: liveToken.path
+        )
+
+        await manager.retryRestore()
+        #expect(manager.hasPendingRestore)
+        #expect(fixture.fake.isSleepDisabled)
+        #expect(fixture.fake.adminScripts.isEmpty)
+        if case .commandFailed = manager.lastError {
+            // expected
+        } else {
+            Issue.record("Expected commandFailed, got \(String(describing: manager.lastError))")
+        }
+
+        try FileManager.default.removeItem(at: blocker)
+        await manager.retryRestore()
+        #expect(!manager.hasPendingRestore)
+        #expect(!fixture.fake.isSleepDisabled)
+        #expect(manager.lastError == nil)
+        #expect(try String(contentsOf: liveToken, encoding: .utf8) == "new-session-token-0002\n")
+    }
+
+    @Test
     func `A failed begin does not leave a spurious pending restore`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }

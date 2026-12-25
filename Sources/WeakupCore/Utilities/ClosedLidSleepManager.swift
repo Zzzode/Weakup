@@ -263,6 +263,7 @@ public final class ClosedLidSleepManager: ObservableObject {
     private let defaults: UserDefaults
     private let recoveryJournal: URL?
     private let sessionToken: String
+    private let liveTokenPath: String?
     private var activeSessionToken: String?
     private var needsStartupRecovery: Bool
     private var operationTail: Task<Void, Never>?
@@ -311,12 +312,9 @@ public final class ClosedLidSleepManager: ObservableObject {
         self.defaults = defaults
         self.recoveryJournal = recoveryJournal
         self.sessionToken = sessionToken
+        self.liveTokenPath = liveTokenPath
         if let liveTokenPath {
-            let url = URL(fileURLWithPath: liveTokenPath)
-            try? FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
-            )
-            try? Data((sessionToken + "\n").utf8).write(to: url, options: .atomic)
+            _ = Self.writeLiveToken(sessionToken, to: liveTokenPath)
         }
         self.isEnabled = defaults.bool(forKey: UserDefaultsKeys.closedLidSleepEnabled)
         let pending = defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
@@ -730,7 +728,12 @@ public final class ClosedLidSleepManager: ObservableObject {
             isApplied = false
             return true
         }
-        if !interactive {
+        if interactive {
+            guard publishLiveTokenIfNeeded() else {
+                lastError = .commandFailed(.launchFailed("The live session token file could not be written"))
+                return false
+            }
+        } else {
             guard await ensureSessionTokenRegistered() else { return false }
         }
         if let recoveryJournal, let existingToken = Self.readSessionToken(from: recoveryJournal) {
@@ -832,6 +835,10 @@ public final class ClosedLidSleepManager: ObservableObject {
 
     private func ensureSessionTokenRegistered() async -> Bool {
         if isSessionTokenRegistered { return true }
+        guard publishLiveTokenIfNeeded() else {
+            lastError = .commandFailed(.launchFailed("The live session token file could not be written"))
+            return false
+        }
         do {
             let result = try await runPrivilegedHelper(.register, sessionToken: sessionToken)
             guard result.exitCode == 0 else {
@@ -849,6 +856,30 @@ public final class ClosedLidSleepManager: ObservableObject {
             return true
         } catch {
             lastError = .commandFailed(.launchFailed(error.localizedDescription))
+            return false
+        }
+    }
+
+    private func publishLiveTokenIfNeeded() -> Bool {
+        guard let liveTokenPath else { return true }
+        if
+            let existing = try? String(contentsOfFile: liveTokenPath, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines), existing == sessionToken
+        {
+            return true
+        }
+        return Self.writeLiveToken(sessionToken, to: liveTokenPath)
+    }
+
+    nonisolated private static func writeLiveToken(_ token: String, to path: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try Data((token + "\n").utf8).write(to: url, options: .atomic)
+            return true
+        } catch {
             return false
         }
     }

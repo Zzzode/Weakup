@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import WeakupCore
@@ -532,6 +533,30 @@ struct ClosedLidPrivilegedHelperTests {
         #expect(try currentToken(harness) == newToken)
         #expect(try run(.release, on: harness, token: oldToken, autoRegister: false) == 0)
         #expect(try !state(harness))
+    }
+
+    @Test
+    func `Live-token registration rejects a FIFO and caps a huge first line`() async throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+
+        try #require(mkfifo(harness.liveToken.path, 0o600) == 0)
+        let fifoProcess = makeHelperProcess(.register, on: harness)
+        try launch(fifoProcess, token: defaultSessionToken)
+        let fifoFinished = await waitForExit(fifoProcess, timeout: 1)
+        if fifoProcess.isRunning { fifoProcess.terminate() }
+        #expect(fifoFinished, "Opening a FIFO must not block registration")
+        if fifoFinished { #expect(fifoProcess.terminationStatus == 66) }
+        try FileManager.default.removeItem(at: harness.liveToken)
+
+        let huge = Data(repeating: 0x61, count: 1_000_000) + Data([0x0A])
+        try huge.write(to: harness.liveToken)
+        let hugeProcess = makeHelperProcess(.register, on: harness)
+        try launch(hugeProcess, token: defaultSessionToken)
+        let hugeFinished = await waitForExit(hugeProcess, timeout: 1)
+        if hugeProcess.isRunning { hugeProcess.terminate() }
+        #expect(hugeFinished, "A huge live-token line must be read with a bound")
+        if hugeFinished { #expect(hugeProcess.terminationStatus == 66) }
     }
 
     @Test
