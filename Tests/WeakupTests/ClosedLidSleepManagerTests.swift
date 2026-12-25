@@ -40,7 +40,9 @@ struct ClosedLidSleepManagerTests {
     private func waitUntil(
         timeout: TimeInterval = 3,
         _ condition: @MainActor () -> Bool
-    ) async -> Bool {
+    ) async
+        -> Bool
+    {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if condition() { return true }
@@ -51,8 +53,8 @@ struct ClosedLidSleepManagerTests {
 
     // MARK: Rule and script safety
 
-    @Test("Process executor captures standard output and the exit status")
-    func processExecutorCapturesOutput() throws {
+    @Test
+    func `Process executor captures standard output and the exit status`() throws {
         let executor = ProcessShellCommandExecutor()
         let success = try executor.run(executablePath: "/bin/echo", arguments: ["hello"])
         #expect(success.exitCode == 0)
@@ -63,20 +65,20 @@ struct ClosedLidSleepManagerTests {
         #expect(failure.exitCode != 0)
     }
 
-    @Test("AppleScript literals escape quotes, backslashes, and newlines")
-    func appleScriptLiteralEscaping() {
+    @Test
+    func `AppleScript literals escape quotes, backslashes, and newlines`() {
         let literal = ProcessShellCommandExecutor.appleScriptLiteral("a\"b\\c\nd")
         #expect(literal == "\"a\\\"b\\\\c d\"")
     }
 
-    @Test("Sudoers rule permits only the two exact helper commands")
-    func sudoersRuleIsNarrow() {
+    @Test
+    func `Sudoers rule permits only the two exact helper commands`() {
         let rule = ClosedLidSleepManager.sudoersRule(userID: 501)
         #expect(rule.contains(
             "#501 ALL=(root) NOPASSWD: \(ClosedLidPrivilegedHelper.executablePath) "
-                + "\(ClosedLidPrivilegedHelper.commandMarker) apply 501, "
+                + "apply 501, "
                 + "\(ClosedLidPrivilegedHelper.executablePath) "
-                + "\(ClosedLidPrivilegedHelper.commandMarker) restore 501"
+                + "restore 501"
         ))
         let nonCommentLines = rule.split(separator: "\n").filter { !$0.hasPrefix("# ") }
         #expect(nonCommentLines.count == 1)
@@ -86,8 +88,8 @@ struct ClosedLidSleepManagerTests {
         #expect(!rule.contains("/usr/bin/pmset"))
     }
 
-    @Test("Sudoers rule is accepted by visudo")
-    func sudoersRuleValidatesWithVisudo() throws {
+    @Test
+    func `Sudoers rule is accepted by visudo`() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("weakup-sudoers-\(UUID().uuidString)")
         try ClosedLidSleepManager.sudoersRule(userID: 501).write(
@@ -112,8 +114,8 @@ struct ClosedLidSleepManagerTests {
         #expect(process.terminationStatus == 0, "visudo rejected the rule: \(output)")
     }
 
-    @Test("Installation script validates the rule before installing it")
-    func installationScriptIsHardened() async {
+    @Test
+    func `Installation script validates the rule before installing it`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
 
@@ -127,9 +129,10 @@ struct ClosedLidSleepManagerTests {
         #expect(script.contains("/usr/sbin/visudo -c -f"))
         #expect(script.contains("/usr/sbin/chown \"$OWNER\""))
         #expect(script.contains("/bin/chmod 0440"))
-        #expect(script.contains("HELPER_SOURCE"))
         #expect(script.contains("HELPER_BACKUP"))
-        #expect(script.contains("/bin/cp \"$HELPER_SOURCE\" \"$HELPER_FILE\""))
+        #expect(script.contains("/usr/bin/base64 -D > \"$HELPER_FILE\""))
+        #expect(script.contains("/bin/sh -n \"$HELPER_FILE\""))
+        #expect(!script.contains("HELPER_SOURCE"))
         #expect(script.contains("/usr/sbin/visudo -c >/dev/null"))
         #expect(script.contains("case \"$FIRST_LINE\" in \"# Managed by Weakup.\"*)"))
         #expect(!script.contains("/usr/bin/cmp"))
@@ -142,8 +145,8 @@ struct ClosedLidSleepManagerTests {
 
     // MARK: Authorization flow
 
-    @Test("Authorizing once enables later toggles without another admin dialog")
-    func appliesAndRestoresWithOneAuthorization() async {
+    @Test
+    func `Authorizing once enables later toggles without another admin dialog`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let manager = fixture.manager
@@ -175,8 +178,8 @@ struct ClosedLidSleepManagerTests {
         #expect(await waitUntil { !fake.isSleepDisabled })
     }
 
-    @Test("Cancelling administrator authorization turns the setting back off")
-    func cancellationRevertsSetting() async {
+    @Test
+    func `Cancelling administrator authorization turns the setting back off`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         fixture.fake.cancelAdministratorDialog = true
@@ -189,8 +192,8 @@ struct ClosedLidSleepManagerTests {
         #expect(fixture.manager.lastError == .authorizationCancelled)
     }
 
-    @Test("Failed authorization reports the failure and turns the setting back off")
-    func installFailureRevertsSetting() async {
+    @Test
+    func `Failed authorization reports the failure and turns the setting back off`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         fixture.fake.installFailureExitCode = 1
@@ -205,8 +208,8 @@ struct ClosedLidSleepManagerTests {
         #expect(!fixture.manager.isAuthorized)
     }
 
-    @Test("An installed but unverified grant still keeps Remove Authorization available")
-    func installedButUnverifiedGrantCanBeRemoved() async {
+    @Test
+    func `An installed but unverified grant still keeps Remove Authorization available`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         fixture.fake.installDoesNotGrantAuthorization = true
@@ -222,8 +225,8 @@ struct ClosedLidSleepManagerTests {
         #expect(fixture.fake.adminScripts.count == 2, "Removal must remain reachable after failed preflight")
     }
 
-    @Test("Removing authorization turns the setting off and deletes the rule")
-    func removeAuthorizationRevokesGrant() async {
+    @Test
+    func `Removing authorization turns the setting off and deletes the rule`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let manager = fixture.manager
@@ -242,8 +245,8 @@ struct ClosedLidSleepManagerTests {
         #expect(!fixture.defaults.bool(forKey: UserDefaultsKeys.closedLidSleepEnabled))
     }
 
-    @Test("Removing authorization is refused while the sleep flag cannot be restored")
-    func removeAuthorizationWaitsForRestore() async {
+    @Test
+    func `Removing authorization is refused while the sleep flag cannot be restored`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let manager = fixture.manager
@@ -272,8 +275,8 @@ struct ClosedLidSleepManagerTests {
 
     // MARK: State ownership
 
-    @Test("A pre-existing SleepDisabled flag is never restored by Weakup")
-    func preexistingFlagIsNotCleared() async {
+    @Test
+    func `A pre-existing SleepDisabled flag is never restored by Weakup`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let manager = fixture.manager
@@ -295,8 +298,8 @@ struct ClosedLidSleepManagerTests {
         #expect(fake.helperOperations.isEmpty)
     }
 
-    @Test("A failed apply leaves the ownership marker clear")
-    func failedApplyLeavesNoOwnership() async {
+    @Test
+    func `A failed apply leaves the ownership marker clear`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let manager = fixture.manager
@@ -316,8 +319,8 @@ struct ClosedLidSleepManagerTests {
         #expect(fake.helperOperations == ["restore", "apply", "restore"])
     }
 
-    @Test("Running with revoked sudo permission reports notAuthorized")
-    func revokedPermissionReportsNotAuthorized() async {
+    @Test
+    func `Running with revoked sudo permission reports notAuthorized`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let manager = fixture.manager
@@ -334,8 +337,8 @@ struct ClosedLidSleepManagerTests {
         #expect(!fake.isSleepDisabled)
     }
 
-    @Test("A failed restore keeps the marker and the next launch restores the flag")
-    func failedRestoreRecoversOnNextLaunch() async {
+    @Test
+    func `A failed restore keeps the marker and the next launch restores the flag`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let manager = fixture.manager
@@ -365,8 +368,8 @@ struct ClosedLidSleepManagerTests {
         #expect(nextLaunch.lastError == nil)
     }
 
-    @Test("Bootstrap clears a stale marker when a reboot already cleared the flag")
-    func bootstrapClearsMarkerWhenFlagAlreadyClear() async {
+    @Test
+    func `Bootstrap clears a stale marker when a reboot already cleared the flag`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let defaults = fixture.defaults
@@ -390,8 +393,8 @@ struct ClosedLidSleepManagerTests {
 
     // MARK: Termination
 
-    @Test("Termination restores the flag and blocks later applies")
-    func terminationRestoresFlag() async {
+    @Test
+    func `Termination restores the flag and blocks later applies`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let manager = fixture.manager
@@ -412,8 +415,8 @@ struct ClosedLidSleepManagerTests {
         #expect(!fake.isSleepDisabled, "No apply may run after termination began")
     }
 
-    @Test("A failed termination restore keeps the marker for the next launch")
-    func terminationRestoreFailureKeepsMarker() async {
+    @Test
+    func `A failed termination restore keeps the marker for the next launch`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let manager = fixture.manager
@@ -443,8 +446,8 @@ struct ClosedLidSleepManagerTests {
         #expect(!defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag))
     }
 
-    @Test("Termination waits for an in-flight enable and clears the flag and journal")
-    func terminationWaitsForHeldEnable() async {
+    @Test
+    func `Termination waits for an in-flight enable and clears the flag and journal`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let manager = fixture.manager
@@ -481,8 +484,8 @@ struct ClosedLidSleepManagerTests {
         #expect(!manager.hasPendingRestore)
     }
 
-    @Test("Ownership is journaled before the system write; failed read-back is compensated")
-    func failedVerificationCompensates() async {
+    @Test
+    func `Ownership is journaled before the system write; failed read-back is compensated`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let manager = fixture.manager
@@ -504,8 +507,8 @@ struct ClosedLidSleepManagerTests {
         #expect(!manager.isApplied)
     }
 
-    @Test("The on-disk journal is written before sudo and picked up by a fresh manager")
-    func diskJournalSurvivesNewManager() async throws {
+    @Test
+    func `The on-disk journal is written before sudo and picked up by a fresh manager`() async throws {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -536,8 +539,8 @@ struct ClosedLidSleepManagerTests {
         #expect(!fixture.fake.isSleepDisabled)
     }
 
-    @Test("Startup restores the prior transaction before applying current intent")
-    func startupOrdersRecoveryBeforeActiveSession() async {
+    @Test
+    func `Startup restores the prior transaction before applying current intent`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         fixture.defaults.set(true, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
@@ -552,8 +555,8 @@ struct ClosedLidSleepManagerTests {
         #expect(!manager.hasPendingRestore)
     }
 
-    @Test("Relaunch recovery waits for an older enable command holding the transaction lock")
-    func relaunchWaitsForSurvivingEnable() async throws {
+    @Test
+    func `Relaunch recovery waits for an older enable command holding the transaction lock`() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             "WeakupClosedLidRelaunch.\(UUID().uuidString)", isDirectory: true
         )
@@ -595,8 +598,8 @@ struct ClosedLidSleepManagerTests {
         #expect(executor.restoreCount >= 2)
     }
 
-    @Test("Authorization preflight requires both directions and keeps removal available after failure")
-    func authorizationPreflightChecksRestore() async {
+    @Test
+    func `Authorization preflight requires both directions and keeps removal available after failure`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         fixture.fake.setInitial(sleepDisabled: false, authorized: true)
@@ -610,8 +613,8 @@ struct ClosedLidSleepManagerTests {
         #expect(!fixture.manager.hasManagedAuthorization)
     }
 
-    @Test("A successful listing does not allow applying when the real restore command requires a password")
-    func listPermissionDoesNotBypassRestorePreflight() async {
+    @Test
+    func `A successful listing does not allow applying when the real restore command requires a password`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         fixture.fake.setInitial(sleepDisabled: false, authorized: true)
@@ -624,8 +627,24 @@ struct ClosedLidSleepManagerTests {
         #expect(!fixture.fake.helperOperations.contains("apply"))
     }
 
-    @Test("Interactive recovery can restore after the grant was removed externally")
-    func manualRecoveryWithoutGrant() async {
+    @Test
+    func `A flag raised after the initial read is not cleared by the restore preflight`() async {
+        let fixture = makeFixture()
+        defer { clean(fixture) }
+        fixture.fake.setInitial(sleepDisabled: false, authorized: true)
+        #expect(await fixture.manager.authorize())
+        fixture.manager.setEnabled(true)
+        fixture.executor.simulateExternalFlagBeforeRestoreProbe()
+        fixture.manager.setSleepPreventionActive(true)
+
+        #expect(await waitUntil { fixture.manager.lastError == .restoreFailed(.operationNoLongerPending) })
+        #expect(fixture.fake.isSleepDisabled, "A journal-free probe must not clear another tool's flag")
+        #expect(!fixture.fake.helperOperations.contains("apply"))
+        #expect(!fixture.manager.hasPendingRestore)
+    }
+
+    @Test
+    func `Interactive recovery can restore after the grant was removed externally`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         #expect(await fixture.manager.authorize())
@@ -640,8 +659,8 @@ struct ClosedLidSleepManagerTests {
         #expect(!fixture.fake.isAuthorized)
     }
 
-    @Test("Malformed, missing and conflicting SleepDisabled reads are distinguished")
-    func parsesSleepDisabledStrictly() {
+    @Test
+    func `Malformed, missing and conflicting SleepDisabled reads are distinguished`() {
         #expect(ClosedLidSleepManager.parseSleepDisabled("SleepDisabled 1\n") == .enabled)
         #expect(ClosedLidSleepManager.parseSleepDisabled("SleepDisabled\t0\n") == .disabled)
         #expect(ClosedLidSleepManager.parseSleepDisabled(
@@ -665,6 +684,7 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
     private var rejectClear = false
     private var rejectClearWrite = false
     private var probes: [String] = []
+    private var raiseFlagBeforeRestoreProbe = false
     var journalToClear: URL?
 
     init(fake: FakeClosedLidSystem) { self.fake = fake }
@@ -674,20 +694,26 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
 
     func rejectRestoreProbe() { lock.withLock { rejectClear = true } }
     func rejectRestoreWrite() { lock.withLock { rejectClearWrite = true } }
+    func simulateExternalFlagBeforeRestoreProbe() {
+        lock.withLock { raiseFlagBeforeRestoreProbe = true }
+    }
+
     func holdEnableAndFailNextRead(failRead: Bool = true) {
         lock.withLock {
             holdEnable = true
             failReadAfterHeldEnable = failRead
         }
     }
+
     func resumeEnable() { enableGate.signal() }
 
     func run(executablePath: String, arguments: [String]) throws -> ShellCommandResult {
         if executablePath == "/usr/bin/sudo" {
-            guard let index = arguments.firstIndex(of: ClosedLidPrivilegedHelper.commandMarker),
-                  arguments.indices.contains(index + 1),
-                  let operation = ClosedLidPrivilegedHelper.Operation(rawValue: arguments[index + 1])
-            else {
+            guard
+                let index = arguments.firstIndex(of: ClosedLidPrivilegedHelper.executablePath),
+                arguments.indices.contains(index + 1),
+                let operation = ClosedLidPrivilegedHelper.Operation(rawValue: arguments[index + 1]) else
+            {
                 return try fake.run(executablePath: executablePath, arguments: arguments)
             }
             if arguments.contains("-l") {
@@ -700,6 +726,17 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
             }
             if operation == .restore, lock.withLock({ rejectClearWrite }) {
                 return ShellCommandResult(exitCode: 1, stdout: "", stderr: "sudo: a password is required")
+            }
+            if operation == .restore, lock.withLock({
+                guard raiseFlagBeforeRestoreProbe else { return false }
+                raiseFlagBeforeRestoreProbe = false
+                return true
+            }) {
+                fake.setInitial(sleepDisabled: true, authorized: fake.isAuthorized)
+                return ShellCommandResult(
+                    exitCode: ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue,
+                    stdout: "", stderr: "no pending request"
+                )
             }
             if operation == .apply {
                 let shouldWait = lock.withLock {
@@ -778,11 +815,12 @@ private final class RelaunchLockedExecutor: ShellCommandExecuting, @unchecked Se
                 return ShellCommandResult(exitCode: 0, stdout: output, stderr: "")
             }
         }
-        guard executablePath == "/usr/bin/sudo",
-              let marker = arguments.firstIndex(of: ClosedLidPrivilegedHelper.commandMarker),
-              arguments.indices.contains(marker + 1),
-              let operation = ClosedLidPrivilegedHelper.Operation(rawValue: arguments[marker + 1])
-        else {
+        guard
+            executablePath == "/usr/bin/sudo",
+            let marker = arguments.firstIndex(of: ClosedLidPrivilegedHelper.executablePath),
+            arguments.indices.contains(marker + 1),
+            let operation = ClosedLidPrivilegedHelper.Operation(rawValue: arguments[marker + 1]) else
+        {
             return ShellCommandResult(exitCode: 127, stdout: "", stderr: "unexpected command")
         }
         if arguments.contains("-l") {

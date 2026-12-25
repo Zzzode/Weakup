@@ -10,55 +10,32 @@ public enum SleepDisabledState: Equatable, Sendable {
     case unknown
 }
 
-/// The narrow root-only side of closed-lid sleep prevention.
-///
-/// The app itself may be terminated while a privileged command is still
-/// running. This helper owns an inter-process lock around every `pmset` write
-/// and the recovery journal, so a later launch cannot declare the system
-/// restored while an earlier command can still raise the flag.
+/// Builds the installed, root-owned closed-lid helper and defines its result
+/// codes. The helper itself is a fixed shell script embedded in the admin
+/// installation script; it never copies an executable from a user-writable app
+/// path.
 public enum ClosedLidPrivilegedHelper {
-    /// The installed helper executable. It is a root-owned copy of the app
-    /// binary, which enters helper mode before starting AppKit.
+    /// The installed helper script. It is root-owned and executable, but not
+    /// writable by the invoking user.
     public static let executablePath = "/Library/PrivilegedHelperTools/com.weakup.closed-lid-helper"
 
-    /// The first argument that selects helper mode instead of launching the app.
-    public static let commandMarker = "--weakup-closed-lid-helper"
-
-    /// The lock is deliberately outside the user's home directory. Deleting or
-    /// replacing it could otherwise let two privileged operations run at once.
+    /// A persistent lock path shared by every user of the helper. The helper
+    /// must not unlink it: unlinking a held lock allows a waiter to lock a new
+    /// inode while another process still holds the old one.
     static let lockPath = "/Library/PrivilegedHelperTools/.weakup-closed-lid.lock"
 
     /// Exit statuses that need distinct handling by the app.
     public enum ExitCode: Int32, Sendable {
         case invalidInvocation = 64
-        case lockUnavailable = 65
         case noPendingIntent = 66
         case sleepStateUnreadable = 67
         case restoreNotConfirmed = 68
         case journalCleanupFailed = 69
     }
 
-    /// Runs helper mode when the app executable was launched with its marker.
-    /// Returns `nil` for a normal app launch.
-    public static func runIfRequested(arguments: [String]) -> Int32? {
-        guard arguments.first == commandMarker else { return nil }
-        return run(arguments: Array(arguments.dropFirst()))
-    }
-
-    static func run(arguments: [String]) -> Int32 {
-        guard
-            arguments.count == 2,
-            let operation = Operation(rawValue: arguments[0]),
-            let userID = uid_t(arguments[1]),
-            let journalURL = recoveryJournal(forUser: userID) else
-        {
-            return ExitCode.invalidInvocation.rawValue
-        }
-        return run(
-            operation: operation,
-            journalURL: journalURL,
-            lockURL: URL(fileURLWithPath: lockPath)
-        )
+    enum Operation: String, CaseIterable, Sendable {
+        case apply
+        case restore
     }
 
     /// The journal location must agree with `ClosedLidSleepManager`'s default
@@ -72,139 +49,108 @@ public enum ClosedLidPrivilegedHelper {
         )
     }
 
-    enum Operation: String, CaseIterable, Sendable {
-        case apply
-        case restore
-    }
-
-    typealias CommandRunner = @Sendable (_ executable: String, _ arguments: [String]) throws -> ShellCommandResult
-    typealias OutputHandler = @Sendable (_ text: String) -> Void
-
-    /// Performs one locked helper operation. Internal entry points allow the
-    /// lock and command runner to be tested without changing real power state.
-    static func run(
-        operation: Operation,
-        journalURL: URL,
-        lockURL: URL = URL(fileURLWithPath: lockPath),
-        execute: CommandRunner = { executable, arguments in
-            try ProcessShellCommandExecutor().run(executablePath: executable, arguments: arguments)
-        },
-        stdout: OutputHandler = { FileHandle.standardOutput.write(Data($0.utf8)) },
-        stderr: OutputHandler = { FileHandle.standardError.write(Data($0.utf8)) }
+    /// The content the administrator installs at `executablePath`.
+    ///
+    /// Paths are fixed at installation time. The command paths other than
+    /// `pmsetPath` are internal test seams; production uses the system paths.
+    nonisolated static func scriptSource(
+        userID: uid_t,
+        journalPath: String,
+        lockPath: String = lockPath,
+        helperPath: String = executablePath,
+        pmsetPath: String = "/usr/bin/pmset"
     )
-        -> Int32
+        -> String
     {
-        let descriptor = open(lockURL.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { return ExitCode.lockUnavailable.rawValue }
-        defer { close(descriptor) }
+        let expectedUID = shellLiteral(String(userID))
+        let journal = shellLiteral(journalPath)
+        let lockFile = shellLiteral(lockPath)
+        let helper = shellLiteral(helperPath)
+        let pmset = shellLiteral(pmsetPath)
+        return #"""
+        #!/bin/sh
+        set -eu
+        umask 077
 
-        while flock(descriptor, LOCK_EX) != 0 {
-            if errno == EINTR { continue }
-            return ExitCode.lockUnavailable.rawValue
-        }
-        defer { _ = flock(descriptor, LOCK_UN) }
+        EXPECTED_UID=\#(expectedUID)
+        JOURNAL_PATH=\#(journal)
+        LOCK_PATH=\#(lockFile)
+        HELPER_PATH=\#(helper)
+        PMSET_PATH=\#(pmset)
+        LOCKED=0
 
-        switch operation {
-        case .apply:
-            // A relaunch can remove the journal only while holding this lock.
-            // Checking it here makes a previously spawned helper harmless if
-            // recovery finished before the helper acquired the lock.
-            guard isRegularFile(journalURL) else {
-                stderr("The closed-lid operation is no longer pending.\n")
-                return ExitCode.noPendingIntent.rawValue
+        if [ "$#" -ne 2 ]; then exit 64; fi
+        MODE="$1"
+        USER_ARG="$2"
+        case "$MODE" in
+            apply|restore) ;;
+            locked:apply) MODE=apply; LOCKED=1 ;;
+            locked:restore) MODE=restore; LOCKED=1 ;;
+            *) exit 64 ;;
+        esac
+        if [ "$USER_ARG" != "$EXPECTED_UID" ]; then exit 64; fi
+
+        if [ "$LOCKED" -eq 0 ]; then
+            exec /usr/bin/lockf -k "$LOCK_PATH" /bin/sh "$HELPER_PATH" "locked:$MODE" "$USER_ARG"
+        fi
+
+        read_state() {
+            if ! OUTPUT=$("$PMSET_PATH" -g); then
+                return 67
+            fi
+            STATE=$(/usr/bin/printf '%s\n' "$OUTPUT" | /usr/bin/awk '
+            BEGIN { state = "unknown"; seen = 0; invalid = 0; header = 0; live = 0 }
+            {
+                line = $0
+                sub(/^[ \t]+/, "", line)
+                sub(/[ \t\r]+$/, "", line)
+                n = split(line, fields, /[ \t]+/)
+                if (fields[1] == "SleepDisabled") {
+                    if (n != 2 || seen) { invalid = 1; next }
+                    seen = 1
+                    if (fields[2] == "1") state = "enabled"
+                    else if (fields[2] == "0") state = "disabled"
+                    else invalid = 1
+                } else if (line == "Currently in use:") {
+                    header = NR
+                } else if (header > 0 && n >= 2 && fields[1] == "sleep" && fields[2] ~ /^[0-9]+$/) {
+                    live = 1
+                }
             }
-            return relay(execute, output: stdout, errorOutput: stderr)
-
-        case .restore:
-            return restore(journalURL: journalURL, execute: execute, stdout: stdout, stderr: stderr)
+            END {
+                if (invalid) print "unknown"
+                else if (seen) print state
+                else if (header > 0 && live) print "disabled"
+                else print "unknown"
+            }
+            ')
+            case "$STATE" in
+                enabled|disabled) /usr/bin/printf '%s\n' "$STATE" ;;
+                *) return 67 ;;
+            esac
         }
+
+        if [ "$MODE" = "apply" ]; then
+            if [ -L "$JOURNAL_PATH" ] || [ ! -f "$JOURNAL_PATH" ]; then exit 66; fi
+            exec "$PMSET_PATH" -a disablesleep 1
+        fi
+
+        if ! STATE=$(read_state); then exit 67; fi
+        if [ "$STATE" = "enabled" ]; then
+            if [ -L "$JOURNAL_PATH" ] || [ ! -f "$JOURNAL_PATH" ]; then exit 66; fi
+            "$PMSET_PATH" -a disablesleep 0 || exit $?
+            if ! STATE=$(read_state); then exit 67; fi
+            if [ "$STATE" != "disabled" ]; then exit 68; fi
+        fi
+        if [ -L "$JOURNAL_PATH" ]; then exit 69; fi
+        if [ -f "$JOURNAL_PATH" ]; then
+            /bin/rm -f -- "$JOURNAL_PATH" || exit 69
+        fi
+        exit 0
+        """#
     }
 
-    private static func restore(
-        journalURL: URL,
-        execute: CommandRunner,
-        stdout: OutputHandler,
-        stderr: OutputHandler
-    )
-        -> Int32
-    {
-        let current = readState(execute: execute, stdout: stdout, stderr: stderr)
-        switch current {
-        case .disabled:
-            return removeJournal(journalURL)
-        case .unknown:
-            return ExitCode.sleepStateUnreadable.rawValue
-        case .enabled:
-            break
-        }
-
-        let restoreResult: ShellCommandResult
-        do {
-            restoreResult = try execute("/usr/bin/pmset", ["-a", "disablesleep", "0"])
-        } catch {
-            stderr("\(error.localizedDescription)\n")
-            return ProcessShellCommandExecutor.failureExitCode
-        }
-        stdout(restoreResult.stdout)
-        stderr(restoreResult.stderr)
-        guard restoreResult.exitCode == 0 else { return restoreResult.exitCode }
-
-        guard readState(execute: execute, stdout: stdout, stderr: stderr) == .disabled else {
-            return ExitCode.restoreNotConfirmed.rawValue
-        }
-        // Until this unlink happens under the same lock, an older helper may
-        // still raise the flag. Keep the journal if the unlink fails.
-        return removeJournal(journalURL)
-    }
-
-    private static func readState(
-        execute: CommandRunner,
-        stdout: OutputHandler,
-        stderr: OutputHandler
-    )
-        -> SleepDisabledState
-    {
-        let readResult: ShellCommandResult
-        do {
-            readResult = try execute("/usr/bin/pmset", ["-g"])
-        } catch {
-            stderr("\(error.localizedDescription)\n")
-            return .unknown
-        }
-        stdout(readResult.stdout)
-        stderr(readResult.stderr)
-        guard readResult.exitCode == 0 else { return .unknown }
-        return ClosedLidSleepManager.parseSleepDisabled(readResult.stdout)
-    }
-
-    private static func removeJournal(_ journalURL: URL) -> Int32 {
-        if unlink(journalURL.path) == 0 || errno == ENOENT {
-            return 0
-        }
-        return ExitCode.journalCleanupFailed.rawValue
-    }
-
-    private static func isRegularFile(_ url: URL) -> Bool {
-        var information = stat()
-        guard lstat(url.path, &information) == 0 else { return false }
-        return information.st_mode & S_IFMT == S_IFREG
-    }
-
-    private static func relay(
-        _ execute: CommandRunner,
-        output: OutputHandler,
-        errorOutput: OutputHandler
-    )
-        -> Int32
-    {
-        do {
-            let result = try execute("/usr/bin/pmset", ["-a", "disablesleep", "1"])
-            output(result.stdout)
-            errorOutput(result.stderr)
-            return result.exitCode
-        } catch {
-            errorOutput("\(error.localizedDescription)\n")
-            return ProcessShellCommandExecutor.failureExitCode
-        }
+    nonisolated private static func shellLiteral(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }

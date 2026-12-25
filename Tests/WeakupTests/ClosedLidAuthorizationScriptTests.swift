@@ -11,7 +11,7 @@ struct ClosedLidAuthorizationScriptTests {
         let sudoersPath: URL
         let helperDirectory: URL
         let helperPath: URL
-        let sourcePath: URL
+        let journalPath: URL
         let owner: String
     }
 
@@ -23,8 +23,6 @@ struct ClosedLidAuthorizationScriptTests {
         let helperDirectory = root.appendingPathComponent("PrivilegedHelperTools", isDirectory: true)
         try FileManager.default.createDirectory(at: sudoersDirectory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: helperDirectory, withIntermediateDirectories: true)
-        let source = root.appendingPathComponent("weakup-source")
-        try Data("new helper binary".utf8).write(to: source)
 
         let passwd = try #require(getpwuid(getuid()))
         let group = try #require(getgrgid(getgid()))
@@ -35,7 +33,7 @@ struct ClosedLidAuthorizationScriptTests {
             sudoersPath: sudoersDirectory.appendingPathComponent("weakup-disablesleep-501"),
             helperDirectory: helperDirectory,
             helperPath: helperDirectory.appendingPathComponent("com.weakup.closed-lid-helper"),
-            sourcePath: source,
+            journalPath: root.appendingPathComponent("closed-lid-recovery"),
             owner: owner
         )
     }
@@ -64,12 +62,18 @@ struct ClosedLidAuthorizationScriptTests {
     private func installScript(_ harness: Harness, validation: String) -> String {
         ClosedLidSleepManager.installAuthorizationScript(
             userID: 501,
-            helperSourcePath: harness.sourcePath.path,
+            journalPath: harness.journalPath.path,
             sudoersPath: harness.sudoersPath.path,
             sudoersDirectory: harness.sudoersDirectory.path,
             helperPath: harness.helperPath.path,
             helperOwner: harness.owner,
             validateFullConfig: validation
+        )
+    }
+
+    private func expectedHelper(_ harness: Harness) -> String {
+        ClosedLidPrivilegedHelper.scriptSource(
+            userID: 501, journalPath: harness.journalPath.path, helperPath: harness.helperPath.path
         )
     }
 
@@ -88,16 +92,21 @@ struct ClosedLidAuthorizationScriptTests {
         try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
     }
 
-    @Test("Install stages, validates, replaces and sets private permissions")
-    func installFreshAndUpgrade() throws {
+    @Test
+    func `Install embeds a fixed helper script, validates it and sets private permissions`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }
+        let script = installScript(harness, validation: "/usr/bin/true")
+        #expect(
+            !script.contains("HELPER_SOURCE"),
+            "The installer must not read an executable from a user-writable path"
+        )
 
-        let first = try run(installScript(harness, validation: "/usr/bin/true"))
+        let first = try run(script)
         #expect(first.exitCode == 0, "Unexpected installer output: \(first.stdout)")
         #expect(try String(contentsOf: harness.sudoersPath, encoding: .utf8)
             == ClosedLidSleepManager.sudoersRule(userID: 501))
-        #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == "new helper binary")
+        #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == expectedHelper(harness))
         #expect(try mode(harness.sudoersPath) == 0o440)
         #expect(try mode(harness.helperPath) == 0o755)
         #expect(try visibleNames(in: harness.sudoersDirectory) == ["weakup-disablesleep-501"])
@@ -113,7 +122,7 @@ struct ClosedLidAuthorizationScriptTests {
             [.posixPermissions: 0o644], ofItemAtPath: harness.sudoersPath.path
         )
         try Data(oldRule.utf8).write(to: harness.sudoersPath)
-        try Data("old helper binary".utf8).write(to: harness.helperPath)
+        try Data("old helper script".utf8).write(to: harness.helperPath)
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o700], ofItemAtPath: harness.helperPath.path
         )
@@ -122,7 +131,7 @@ struct ClosedLidAuthorizationScriptTests {
         let failed = try run(installScript(harness, validation: "/usr/bin/false"))
         #expect(failed.exitCode != 0)
         #expect(try String(contentsOf: harness.sudoersPath, encoding: .utf8) == oldRule)
-        #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == "old helper binary")
+        #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == "old helper script")
         #expect(try mode(harness.sudoersPath) == 0o644)
         #expect(try mode(harness.helperPath) == 0o700)
         #expect(try visibleNames(in: harness.sudoersDirectory) == ["weakup-disablesleep-501"])
@@ -133,22 +142,23 @@ struct ClosedLidAuthorizationScriptTests {
         #expect(upgraded.exitCode == 0, "Unexpected upgrade output: \(upgraded.stdout)")
         #expect(try String(contentsOf: harness.sudoersPath, encoding: .utf8)
             == ClosedLidSleepManager.sudoersRule(userID: 501))
+        #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == expectedHelper(harness))
         #expect(try mode(harness.sudoersPath) == 0o440)
         #expect(try mode(harness.helperPath) == 0o755)
     }
 
-    @Test("Install refuses unmanaged files, another user's rule and symlinks")
-    func installRefusesUnownedContent() throws {
+    @Test
+    func `Install refuses unmanaged files, another user's rule and symlinks`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }
-        try Data("new helper binary".utf8).write(to: harness.helperPath)
+        try Data("old helper script".utf8).write(to: harness.helperPath)
 
         let foreign = "# Created by another tool\n"
         try Data(foreign.utf8).write(to: harness.sudoersPath)
         let first = try run(installScript(harness, validation: "/usr/bin/true"))
         #expect(first.exitCode != 0)
         #expect(try String(contentsOf: harness.sudoersPath, encoding: .utf8) == foreign)
-        #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == "new helper binary")
+        #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == "old helper script")
 
         let otherUser = "# Managed by Weakup.\n#999 ALL=(root) NOPASSWD: /usr/bin/pmset\n"
         try Data(otherUser.utf8).write(to: harness.sudoersPath)
@@ -167,36 +177,40 @@ struct ClosedLidAuthorizationScriptTests {
         #expect(attributes[.type] as? FileAttributeType == .typeSymbolicLink)
     }
 
-    @Test("Remove only deletes Weakup-managed files and is idempotent")
-    func removeManagedFiles() throws {
+    @Test
+    func `Remove deletes only this user's rule and retains the shared helper`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }
-        try Data("helper".utf8).write(to: harness.helperPath)
+        try Data("shared helper script".utf8).write(to: harness.helperPath)
         try Data(ClosedLidSleepManager.sudoersRule(userID: 501).utf8).write(to: harness.sudoersPath)
 
         let removed = try run(removeScript(harness))
         #expect(removed.exitCode == 0, "Unexpected removal output: \(removed.stdout)")
         #expect(!FileManager.default.fileExists(atPath: harness.sudoersPath.path))
-        #expect(!FileManager.default.fileExists(atPath: harness.helperPath.path))
+        #expect(FileManager.default.fileExists(atPath: harness.helperPath.path))
+        #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == "shared helper script")
 
         let repeated = try run(removeScript(harness))
         #expect(repeated.exitCode == 0)
+        #expect(FileManager.default.fileExists(atPath: harness.helperPath.path))
 
         let foreign = "# Someone else's rule\n"
         try Data(foreign.utf8).write(to: harness.sudoersPath)
-        try Data("helper".utf8).write(to: harness.helperPath)
         let refused = try run(removeScript(harness))
         #expect(refused.exitCode != 0)
         #expect(try String(contentsOf: harness.sudoersPath, encoding: .utf8) == foreign)
         #expect(FileManager.default.fileExists(atPath: harness.helperPath.path))
     }
 
-    @Test("All generated shell scripts parse as POSIX shell")
-    func generatedScriptsHaveValidSyntax() throws {
+    @Test
+    func `All generated shell scripts parse as POSIX shell`() throws {
+        let journalPath = FileManager.default.temporaryDirectory.appendingPathComponent("weakup-test-recovery").path
+        let helperSource = ClosedLidPrivilegedHelper.scriptSource(userID: 501, journalPath: journalPath)
         for script in [
-            ClosedLidSleepManager.installAuthorizationScript(userID: 501),
+            ClosedLidSleepManager.installAuthorizationScript(userID: 501, journalPath: journalPath),
             ClosedLidSleepManager.removeAuthorizationScript(userID: 501),
-            ClosedLidSleepManager.interactiveRestoreScript(userID: 501)
+            ClosedLidSleepManager.interactiveRestoreScript(userID: 501, journalPath: journalPath),
+            helperSource
         ] {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")

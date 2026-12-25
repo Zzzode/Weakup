@@ -7,7 +7,6 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
     private let lock = NSLock()
     private var _sleepDisabled = false
     private var _authorized = false
-    private var _helperInstalled = false
     private var _adminScripts: [String] = []
     private var _adminPrompts: [String] = []
     private var _helperOperations: [String] = []
@@ -27,10 +26,6 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
         lock.withLock { _authorized }
     }
 
-    var isHelperInstalled: Bool {
-        lock.withLock { _helperInstalled }
-    }
-
     var adminScripts: [String] {
         lock.withLock { _adminScripts }
     }
@@ -47,7 +42,6 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
         lock.withLock {
             _sleepDisabled = sleepDisabled
             _authorized = authorized
-            _helperInstalled = authorized
         }
     }
 
@@ -68,7 +62,7 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
                     stderr: ""
                 )
 
-            case ("/usr/bin/sudo", let arguments) where arguments.first == "-n":
+            case let ("/usr/bin/sudo", arguments) where arguments.first == "-n":
                 guard let operation = Self.operation(in: arguments) else {
                     return ShellCommandResult(exitCode: 127, stdout: "", stderr: "unexpected sudo arguments")
                 }
@@ -116,7 +110,6 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
                     )
                 }
                 _authorized = !installDoesNotGrantAuthorization
-                _helperInstalled = true
                 return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
             }
 
@@ -128,11 +121,9 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
                 )
             }
             if Self.isInteractiveRestoreScript(shellScript) {
-                _helperInstalled = true
                 _sleepDisabled = false
             } else {
                 _authorized = false
-                _helperInstalled = false
             }
             return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
         }
@@ -156,14 +147,13 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
     }
 
     private static func operation(in arguments: [String]) -> ClosedLidPrivilegedHelper.Operation? {
-        guard let marker = arguments.firstIndex(of: ClosedLidPrivilegedHelper.commandMarker),
-              arguments.indices.contains(marker + 1),
-              marker > 0,
-              arguments[marker - 1] == ClosedLidPrivilegedHelper.executablePath
-        else {
+        guard
+            let helper = arguments.firstIndex(of: ClosedLidPrivilegedHelper.executablePath),
+            arguments.indices.contains(helper + 1) else
+        {
             return nil
         }
-        return ClosedLidPrivilegedHelper.Operation(rawValue: arguments[marker + 1])
+        return ClosedLidPrivilegedHelper.Operation(rawValue: arguments[helper + 1])
     }
 
     private static func isInstallScript(_ script: String) -> Bool {
@@ -171,6 +161,6 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
     }
 
     private static func isInteractiveRestoreScript(_ script: String) -> Bool {
-        script.contains(ClosedLidPrivilegedHelper.commandMarker) && script.contains(" restore ")
+        script.contains("\"$HELPER\" restore")
     }
 }

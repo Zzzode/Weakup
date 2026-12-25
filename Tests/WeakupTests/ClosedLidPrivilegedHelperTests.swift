@@ -4,274 +4,286 @@ import Testing
 
 @Suite("Closed-Lid Privileged Helper Tests", .serialized)
 struct ClosedLidPrivilegedHelperTests {
-    private final class SimulatedPMSet: @unchecked Sendable {
-        private let lock = NSLock()
-        private var _disabled = false
-        private var _writes: [String] = []
-
-        var failEnable = false
-        var failDisable = false
-        var ignoreEnable = false
-        var ignoreDisable = false
-
-        var disabled: Bool { lock.withLock { _disabled } }
-        var writes: [String] { lock.withLock { _writes } }
-
-        func setDisabled(_ disabled: Bool) {
-            lock.withLock { _disabled = disabled }
-        }
-
-        func run(_ executable: String, _ arguments: [String]) throws -> ShellCommandResult {
-            guard executable == "/usr/bin/pmset" else {
-                return ShellCommandResult(exitCode: 127, stdout: "", stderr: "unexpected executable")
-            }
-            guard arguments == ["-g"] || arguments.first == "-a" else {
-                return ShellCommandResult(exitCode: 127, stdout: "", stderr: "unexpected pmset arguments")
-            }
-            lock.lock()
-            if arguments == ["-g"] {
-                let output = "System-wide power settings:\n SleepDisabled\t\t\(_disabled ? 1 : 0)\n"
-                lock.unlock()
-                return ShellCommandResult(exitCode: 0, stdout: output, stderr: "")
-            }
-            if arguments.last == "1" {
-                _writes.append("apply")
-                if failEnable {
-                    lock.unlock()
-                    return ShellCommandResult(exitCode: 1, stdout: "", stderr: "pmset: failed to enable")
-                }
-                if !ignoreEnable { _disabled = true }
-            } else {
-                _writes.append("restore")
-                if failDisable {
-                    lock.unlock()
-                    return ShellCommandResult(exitCode: 1, stdout: "", stderr: "pmset: failed to restore")
-                }
-                if !ignoreDisable { _disabled = false }
-            }
-            lock.unlock()
-            return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
-        }
-    }
-
-    private struct Harness: @unchecked Sendable {
-        let directory: URL
+    private struct Harness {
+        let root: URL
         let journal: URL
         let lock: URL
-        let state: SimulatedPMSet
+        let helper: URL
+        let pmset: URL
+        let stateFile: URL
+        let logFile: URL
+        let startedFile: URL
+        let holdFile: URL
+        let releaseFile: URL
+        let failDisableFile: URL
+        let ignoreDisableFile: URL
+        let rawOutputFile: URL
     }
 
     private func makeHarness() throws -> Harness {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
             "WeakupClosedLidHelperTests.\(UUID().uuidString)", isDirectory: true
         )
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        return Harness(
-            directory: directory,
-            journal: directory.appendingPathComponent("recovery"),
-            lock: directory.appendingPathComponent("lock"),
-            state: SimulatedPMSet()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let harness = Harness(
+            root: root,
+            journal: root.appendingPathComponent("recovery"),
+            lock: root.appendingPathComponent("lock"),
+            helper: root.appendingPathComponent("closed-lid-helper"),
+            pmset: root.appendingPathComponent("fake-pmset"),
+            stateFile: root.appendingPathComponent("state"),
+            logFile: root.appendingPathComponent("log"),
+            startedFile: root.appendingPathComponent("started"),
+            holdFile: root.appendingPathComponent("hold"),
+            releaseFile: root.appendingPathComponent("release"),
+            failDisableFile: root.appendingPathComponent("fail-disable"),
+            ignoreDisableFile: root.appendingPathComponent("ignore-disable"),
+            rawOutputFile: root.appendingPathComponent("raw-output")
         )
+        let pmsetScript = #"""
+        #!/bin/sh
+        set -eu
+        if [ "$1" = "-g" ] && [ "$#" -eq 1 ]; then
+            if [ -f \#(quote(harness.rawOutputFile.path)) ]; then
+                /bin/cat \#(quote(harness.rawOutputFile.path))
+                exit 0
+            fi
+            VALUE=0
+            if [ -f \#(quote(harness.stateFile.path)) ]; then VALUE=$(/bin/cat \#(quote(harness.stateFile.path))); fi
+            /usr/bin/printf 'System-wide power settings:\n SleepDisabled\t\t%s\n' "$VALUE"
+            exit 0
+        fi
+        if [ "$#" -ne 3 ] || [ "$1" != "-a" ] || [ "$2" != "disablesleep" ]; then exit 64; fi
+        if [ "$3" = "1" ]; then
+            /bin/echo apply >> \#(quote(harness.logFile.path))
+            /usr/bin/printf '1' > \#(quote(harness.stateFile.path))
+            if [ -f \#(quote(harness.holdFile.path)) ]; then
+                : > \#(quote(harness.startedFile.path))
+                while [ ! -f \#(quote(harness.releaseFile.path)) ]; do /bin/sleep 0.02; done
+            fi
+            exit 0
+        fi
+        if [ "$3" = "0" ]; then
+            /bin/echo restore >> \#(quote(harness.logFile.path))
+            if [ -f \#(quote(harness.failDisableFile.path)) ]; then
+                /bin/echo 'pmset: failed to restore SleepDisabled' >&2
+                exit 1
+            fi
+            if [ ! -f \#(quote(harness.ignoreDisableFile.path)) ]; then
+                /usr/bin/printf '0' > \#(quote(harness.stateFile.path))
+            fi
+            exit 0
+        fi
+        exit 64
+        """#
+        try Data(pmsetScript.utf8).write(to: harness.pmset)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: harness.pmset.path)
+        let helperScript = ClosedLidPrivilegedHelper.scriptSource(
+            userID: 501,
+            journalPath: harness.journal.path,
+            lockPath: harness.lock.path,
+            helperPath: harness.helper.path,
+            pmsetPath: harness.pmset.path
+        )
+        try Data(helperScript.utf8).write(to: harness.helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: harness.helper.path)
+        return harness
+    }
+
+    private func quote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     private func clean(_ harness: Harness) {
-        try? FileManager.default.removeItem(at: harness.directory)
+        try? FileManager.default.removeItem(at: harness.root)
     }
 
     private func writeJournal(_ harness: Harness) throws {
         try Data("restore pending\n".utf8).write(to: harness.journal, options: .atomic)
     }
 
-    private func run(
-        _ operation: ClosedLidPrivilegedHelper.Operation,
-        _ harness: Harness,
-        execute: @escaping ClosedLidPrivilegedHelper.CommandRunner
-    ) -> Int32 {
-        ClosedLidPrivilegedHelper.run(
-            operation: operation,
-            journalURL: harness.journal,
-            lockURL: harness.lock,
-            execute: execute,
-            stdout: { _ in },
-            stderr: { _ in }
-        )
+    private func setState(_ harness: Harness, _ disabled: Bool) throws {
+        try Data((disabled ? "1" : "0").utf8).write(to: harness.stateFile, options: .atomic)
     }
 
-    @Test("Apply refuses to write without a pending journal and does not invoke pmset")
-    func applyRequiresPendingRequest() throws {
-        let harness = try makeHarness()
-        defer { clean(harness) }
-
-        let status = run(.apply, harness) { executable, arguments in
-            try harness.state.run(executable, arguments)
-        }
-
-        #expect(status == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
-        #expect(harness.state.writes.isEmpty)
-        #expect(!harness.state.disabled)
-    }
-
-    @Test("Restore clears the journal under the lock and is a no-op when the flag is already clear")
-    func restoreAlreadyClearRemovesJournal() throws {
-        let harness = try makeHarness()
-        defer { clean(harness) }
-        try writeJournal(harness)
-
-        let status = run(.restore, harness) { executable, arguments in
-            try harness.state.run(executable, arguments)
-        }
-
-        #expect(status == 0)
-        #expect(harness.state.writes.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
-    }
-
-    @Test("Apply and restore round-trip the flag and remove the journal")
-    func applyThenRestore() throws {
-        let harness = try makeHarness()
-        defer { clean(harness) }
-        try writeJournal(harness)
-        let executor: ClosedLidPrivilegedHelper.CommandRunner = { executable, arguments in
-            try harness.state.run(executable, arguments)
-        }
-
-        #expect(run(.apply, harness, execute: executor) == 0)
-        #expect(harness.state.disabled)
-        #expect(harness.state.writes == ["apply"])
-        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
-
-        #expect(run(.restore, harness, execute: executor) == 0)
-        #expect(!harness.state.disabled)
-        #expect(harness.state.writes == ["apply", "restore"])
-        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
-
-        // A repeated recovery with no journal is harmless and performs no write.
-        #expect(run(.restore, harness, execute: executor) == 0)
-        #expect(harness.state.writes == ["apply", "restore"])
-    }
-
-    @Test("A failed restore or unconfirmed read-back keeps the recovery journal")
-    func failedRestoreKeepsJournal() throws {
-        let harness = try makeHarness()
-        defer { clean(harness) }
-        let executor: ClosedLidPrivilegedHelper.CommandRunner = { executable, arguments in
-            try harness.state.run(executable, arguments)
-        }
-        try writeJournal(harness)
-        harness.state.setDisabled(true)
-        harness.state.failDisable = true
-
-        #expect(run(.restore, harness, execute: executor) != 0)
-        #expect(harness.state.disabled)
-        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
-
-        harness.state.failDisable = false
-        harness.state.ignoreDisable = true
-        #expect(run(.restore, harness, execute: executor)
-            == ClosedLidPrivilegedHelper.ExitCode.restoreNotConfirmed.rawValue)
-        #expect(harness.state.disabled)
-        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
-    }
-
-    @Test("A pending apply waits for a surviving helper lock before recovery can run")
-    func recoveryWaitsForInFlightApply() async throws {
-        let harness = try makeHarness()
-        defer { clean(harness) }
-        try writeJournal(harness)
-        let gate = DispatchSemaphore(value: 0)
-        let started = Flag()
-        let executor: ClosedLidPrivilegedHelper.CommandRunner = { executable, arguments in
-            if arguments.first == "-a" {
-                started.signal()
-                _ = gate.wait(timeout: .now() + 5)
-            }
-            return try harness.state.run(executable, arguments)
-        }
-
-        let apply = Task.detached {
-            run(.apply, harness, execute: executor)
-        }
-        #expect(await started.wait(timeout: 2))
-        let recovery = Task.detached {
-            run(.restore, harness, execute: executor)
-        }
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(harness.state.writes.isEmpty, "Recovery must wait for the lock held by the applying helper")
-        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
-
-        gate.signal()
-        #expect(await apply.value == 0)
-        #expect(await recovery.value == 0)
-        #expect(!harness.state.disabled)
-        #expect(harness.state.writes == ["apply", "restore"])
-        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
-    }
-
-    @Test("A helper process observes the same file lock as another process")
-    func lockIsSharedAcrossProcesses() async throws {
-        let perl = "/usr/bin/perl"
-        try #require(FileManager.default.isExecutableFile(atPath: perl))
-        let harness = try makeHarness()
-        defer { clean(harness) }
-        try writeJournal(harness)
-        try Data().write(to: harness.lock)
-        let ready = harness.directory.appendingPathComponent("ready")
-        let script = """
-        use Fcntl qw(:flock);
-        sysopen(my $fh, $ARGV[0], 2) or die "open: $!";
-        flock($fh, LOCK_EX) or die "lock: $!";
-        open(my $ready, ">", $ARGV[1]) or die "ready: $!";
-        close $ready;
-        sleep 30;
-        """
-        let holder = Process()
-        holder.executableURL = URL(fileURLWithPath: perl)
-        holder.arguments = ["-e", script, harness.lock.path, ready.path]
-        holder.standardInput = FileHandle.nullDevice
-        holder.standardOutput = FileHandle.nullDevice
-        holder.standardError = FileHandle.nullDevice
-        try holder.run()
-        defer {
-            if holder.isRunning { holder.terminate() }
-        }
-        let deadline = Date().addingTimeInterval(3)
-        while !FileManager.default.fileExists(atPath: ready.path), Date() < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        try #require(FileManager.default.fileExists(atPath: ready.path), "The external lock holder did not start")
-
-        let state = harness.state
-        let apply = Task.detached {
-            run(.apply, harness) { executable, arguments in
-                try state.run(executable, arguments)
-            }
-        }
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(state.writes.isEmpty, "The helper must block behind the other process's lock")
-        holder.terminate()
-        #expect(await apply.value == 0)
-        #expect(state.disabled)
-    }
-}
-
-/// A small sendable one-shot flag used to synchronize helper tests.
-private final class Flag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var signaled = false
-
-    func signal() {
-        lock.withLock {
-            guard !signaled else { return }
-            signaled = true
+    private var state: (Harness) throws -> Bool {
+        { harness in
+            guard FileManager.default.fileExists(atPath: harness.stateFile.path) else { return false }
+            let value = try String(contentsOf: harness.stateFile, encoding: .utf8)
+            return value.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
         }
     }
 
-    func wait(timeout: TimeInterval) async -> Bool {
+    private var log: (Harness) throws -> [String] {
+        { harness in
+            guard FileManager.default.fileExists(atPath: harness.logFile.path) else { return [] }
+            return try String(contentsOf: harness.logFile, encoding: .utf8)
+                .split(separator: "\n").map(String.init)
+        }
+    }
+
+    private func makeHelperProcess(_ operation: ClosedLidPrivilegedHelper.Operation, on harness: Harness) -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [harness.helper.path, operation.rawValue, "501"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        return process
+    }
+
+    private func run(_ operation: ClosedLidPrivilegedHelper.Operation, on harness: Harness) throws -> Int32 {
+        let process = makeHelperProcess(operation, on: harness)
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+
+    private func waitForExit(_ process: Process, timeout: TimeInterval = 3) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if lock.withLock({ signaled }) { return true }
-            try? await Task.sleep(for: .milliseconds(10))
+        while process.isRunning, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
         }
-        return lock.withLock { signaled }
+        return !process.isRunning
+    }
+
+    private func waitForFile(_ url: URL, timeout: TimeInterval = 3) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !FileManager.default.fileExists(atPath: url.path), Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    @Test
+    func `Apply refuses to write without a pending journal`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+
+        #expect(try run(.apply, on: harness) == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
+        #expect(try log(harness).isEmpty)
+        #expect(try !state(harness))
+    }
+
+    @Test
+    func `Journal-free restore probes never clear an existing sleep flag`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try setState(harness, false)
+
+        #expect(try run(.restore, on: harness) == 0)
+        #expect(try log(harness).isEmpty)
+
+        try setState(harness, true)
+        #expect(try run(.restore, on: harness)
+            == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
+        #expect(try log(harness).isEmpty, "A probe without a journal must not run pmset -a disablesleep 0")
+        #expect(try state(harness), "The flag set by another tool must be left alone")
+        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
+    }
+
+    @Test
+    func `Apply and restore round-trip the flag and remove the journal under the lock`() async throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try writeJournal(harness)
+
+        let apply = makeHelperProcess(.apply, on: harness)
+        try apply.run()
+        #expect(await waitForExit(apply))
+        #expect(apply.terminationStatus == 0)
+        #expect(try state(harness))
+        #expect(try log(harness) == ["apply"])
+        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
+
+        #expect(try run(.restore, on: harness) == 0)
+        #expect(try !state(harness))
+        #expect(try log(harness) == ["apply", "restore"])
+        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
+
+        #expect(try run(.restore, on: harness) == 0)
+        #expect(try log(harness) == ["apply", "restore"])
+    }
+
+    @Test
+    func `Failed or unconfirmed restores keep the journal`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try writeJournal(harness)
+        try setState(harness, true)
+        try Data().write(to: harness.failDisableFile)
+
+        #expect(try run(.restore, on: harness) != 0)
+        #expect(try state(harness))
+        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
+
+        try FileManager.default.removeItem(at: harness.failDisableFile)
+        try Data().write(to: harness.ignoreDisableFile)
+        #expect(try run(.restore, on: harness)
+            == ClosedLidPrivilegedHelper.ExitCode.restoreNotConfirmed.rawValue)
+        #expect(try state(harness))
+        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
+    }
+
+    @Test
+    func `Unknown pmset output is refused; missing SleepDisabled in a fresh report means disabled`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try writeJournal(harness)
+        try Data("SleepDisabled maybe\n".utf8).write(to: harness.rawOutputFile)
+
+        #expect(try run(.restore, on: harness)
+            == ClosedLidPrivilegedHelper.ExitCode.sleepStateUnreadable.rawValue)
+        #expect(try log(harness).isEmpty)
+        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
+
+        try Data("Currently in use:\n sleep 10 (prevented)\n".utf8).write(to: harness.rawOutputFile)
+        #expect(try run(.restore, on: harness) == 0)
+        #expect(try log(harness).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
+    }
+
+    @Test
+    func `Recovery waits for an in-flight helper holding the shared lock`() async throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try writeJournal(harness)
+        try Data().write(to: harness.holdFile)
+        let apply = makeHelperProcess(.apply, on: harness)
+        try apply.run()
+        defer { if apply.isRunning { apply.terminate() } }
+        try #require(await waitForFile(harness.startedFile), "The applying helper did not reach pmset")
+
+        let restore = makeHelperProcess(.restore, on: harness)
+        try restore.run()
+        defer { if restore.isRunning { restore.terminate() } }
+        try await Task.sleep(for: .milliseconds(180))
+        #expect(restore.isRunning, "Recovery must wait for the lock held by the applying helper")
+        #expect(try log(harness) == ["apply"])
+        #expect(try state(harness))
+        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
+
+        try Data().write(to: harness.releaseFile)
+        #expect(await waitForExit(apply))
+        #expect(await waitForExit(restore))
+        #expect(apply.terminationStatus == 0)
+        #expect(restore.terminationStatus == 0)
+        #expect(try !state(harness))
+        #expect(try log(harness) == ["apply", "restore"])
+        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
+    }
+
+    @Test
+    func `An apply that starts after the journal is gone leaves sleep untouched`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try writeJournal(harness)
+        try setState(harness, true)
+        #expect(try run(.restore, on: harness) == 0)
+        #expect(try !state(harness))
+        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
+
+        #expect(try run(.apply, on: harness) == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
+        #expect(try !state(harness))
+        #expect(try log(harness) == ["restore"])
     }
 }

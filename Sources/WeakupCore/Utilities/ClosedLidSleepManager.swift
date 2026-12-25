@@ -320,7 +320,6 @@ public final class ClosedLidSleepManager: ObservableObject {
     {
         [
             ClosedLidPrivilegedHelper.executablePath,
-            ClosedLidPrivilegedHelper.commandMarker,
             operation.rawValue,
             String(userID)
         ]
@@ -819,24 +818,17 @@ public final class ClosedLidSleepManager: ObservableObject {
         helperArguments(for: operation, userID: userID).joined(separator: " ")
     }
 
-    nonisolated static var defaultHelperSourcePath: String {
-        Bundle.main.executableURL?.resolvingSymlinksInPath().path ?? CommandLine.arguments[0]
-    }
-
-    nonisolated private static func encodeSourcePath(_ path: String) -> String {
-        Data(path.utf8).base64EncodedString()
-    }
-
     nonisolated private static func shellLiteral(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     /// Builds the root authorization script. The owner and validation
     /// parameters are internal test seams; production calls use the system
-    /// `root:wheel` account and the real full `visudo` check.
+    /// `root:wheel` account and the real full `visudo` check. The helper is
+    /// embedded as text rather than read from the user-writable app bundle.
     nonisolated static func installAuthorizationScript(
         userID: uid_t = getuid(),
-        helperSourcePath: String = defaultHelperSourcePath,
+        journalPath: String? = nil,
         sudoersPath: String = sudoersPath,
         sudoersDirectory: String = sudoersDirectory,
         helperPath: String = ClosedLidPrivilegedHelper.executablePath,
@@ -846,7 +838,12 @@ public final class ClosedLidSleepManager: ObservableObject {
         -> String
     {
         let encodedRule = Data(Self.sudoersRule(userID: userID).utf8).base64EncodedString()
-        let encodedSource = encodeSourcePath(helperSourcePath)
+        let helperSource = ClosedLidPrivilegedHelper.scriptSource(
+            userID: userID,
+            journalPath: journalPath ?? ClosedLidPrivilegedHelper.recoveryJournal(forUser: userID)?.path ?? "",
+            helperPath: helperPath
+        )
+        let encodedHelper = Data(helperSource.utf8).base64EncodedString()
         let helperDirectory = URL(fileURLWithPath: helperPath).deletingLastPathComponent().path
         return """
         set -e
@@ -856,8 +853,6 @@ public final class ClosedLidSleepManager: ObservableObject {
         HELPER=\(shellLiteral(helperPath))
         HELPER_DIR=\(shellLiteral(helperDirectory))
         OWNER=\(shellLiteral(helperOwner))
-        HELPER_SOURCE="$(/usr/bin/printf '%s' '\(encodedSource)' | /usr/bin/base64 -D)"
-        [ -f "$HELPER_SOURCE" ] || exit 1
         if [ -L "$HELPER_DIR" ]; then exit 1; fi
         if [ ! -d "$HELPER_DIR" ]; then
             /bin/mkdir -m 0755 "$HELPER_DIR"
@@ -900,7 +895,8 @@ public final class ClosedLidSleepManager: ObservableObject {
         /usr/sbin/visudo -c -f "$RULE_FILE" >/dev/null
         /usr/sbin/chown "$OWNER" "$RULE_FILE"
         /bin/chmod 0440 "$RULE_FILE"
-        /bin/cp "$HELPER_SOURCE" "$HELPER_FILE"
+        /usr/bin/printf '%s' '\(encodedHelper)' | /usr/bin/base64 -D > "$HELPER_FILE"
+        /bin/sh -n "$HELPER_FILE"
         /usr/sbin/chown "$OWNER" "$HELPER_FILE"
         /bin/chmod 0755 "$HELPER_FILE"
         if [ -L "$DEST" ]; then exit 1; fi
@@ -950,21 +946,26 @@ public final class ClosedLidSleepManager: ObservableObject {
         if [ -L "$HELPER" ]; then exit 1; fi
         if [ -e "$HELPER" ] && [ ! -f "$HELPER" ]; then exit 1; fi
         if [ -e "$DEST" ]; then /bin/rm -f "$DEST"; fi
-        if [ -e "$HELPER" ]; then /bin/rm -f "$HELPER"; fi
         """
     }
 
     /// Builds the one-time administrator recovery script. It refreshes the
-    /// helper so recovery still works after the sudoers grant was removed.
+    /// embedded helper so recovery still works after the sudoers grant was
+    /// removed. The shared helper is retained on ordinary authorization removal.
     nonisolated static func interactiveRestoreScript(
         userID: uid_t = getuid(),
-        helperSourcePath: String = defaultHelperSourcePath,
+        journalPath: String? = nil,
         helperPath: String = ClosedLidPrivilegedHelper.executablePath,
         helperOwner: String = "root:wheel"
     )
         -> String
     {
-        let encodedSource = encodeSourcePath(helperSourcePath)
+        let helperSource = ClosedLidPrivilegedHelper.scriptSource(
+            userID: userID,
+            journalPath: journalPath ?? ClosedLidPrivilegedHelper.recoveryJournal(forUser: userID)?.path ?? "",
+            helperPath: helperPath
+        )
+        let encodedHelper = Data(helperSource.utf8).base64EncodedString()
         let helperDirectory = URL(fileURLWithPath: helperPath).deletingLastPathComponent().path
         return """
         set -e
@@ -972,8 +973,6 @@ public final class ClosedLidSleepManager: ObservableObject {
         HELPER=\(shellLiteral(helperPath))
         HELPER_DIR=\(shellLiteral(helperDirectory))
         OWNER=\(shellLiteral(helperOwner))
-        HELPER_SOURCE="$(/usr/bin/printf '%s' '\(encodedSource)' | /usr/bin/base64 -D)"
-        [ -f "$HELPER_SOURCE" ] || exit 1
         if [ -L "$HELPER_DIR" ]; then exit 1; fi
         if [ ! -d "$HELPER_DIR" ]; then
             /bin/mkdir -m 0755 "$HELPER_DIR"
@@ -983,11 +982,12 @@ public final class ClosedLidSleepManager: ObservableObject {
         if [ -e "$HELPER" ] && [ ! -f "$HELPER" ]; then exit 1; fi
         HELPER_FILE="$(/usr/bin/mktemp "$HELPER_DIR/.weakup-helper.XXXXXX")"
         trap '/bin/rm -f "$HELPER_FILE"' EXIT
-        /bin/cp "$HELPER_SOURCE" "$HELPER_FILE"
+        /usr/bin/printf '%s' '\(encodedHelper)' | /usr/bin/base64 -D > "$HELPER_FILE"
+        /bin/sh -n "$HELPER_FILE"
         /usr/sbin/chown "$OWNER" "$HELPER_FILE"
         /bin/chmod 0755 "$HELPER_FILE"
         /bin/mv -f "$HELPER_FILE" "$HELPER"
-        "$HELPER" \(shellLiteral(ClosedLidPrivilegedHelper.commandMarker)) restore \(userID)
+        "$HELPER" restore \(userID)
         """
     }
 
@@ -1008,8 +1008,6 @@ public final class ClosedLidSleepManager: ObservableObject {
             .sleepSettingStillDisabled
         case ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue:
             .recoveryMarkerNotRemoved
-        case ClosedLidPrivilegedHelper.ExitCode.lockUnavailable.rawValue:
-            .lockUnavailable
         case ClosedLidPrivilegedHelper.ExitCode.invalidInvocation.rawValue:
             .helperRejectedRequest
         default:
