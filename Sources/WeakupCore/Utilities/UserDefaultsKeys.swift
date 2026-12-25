@@ -34,6 +34,19 @@ public enum UserDefaultsKeys {
     /// Whether the first-use explanation for Turn Off Display has been accepted.
     public static let hasExplainedDisplayOff = "WeakupHasExplainedDisplayOff"
 
+    // Closed-Lid Sleep Keys
+
+    /// Whether "keep awake with the lid closed" is enabled.
+    public static let closedLidSleepEnabled = "WeakupClosedLidSleepEnabled"
+
+    /// Crash marker: whether Weakup raised the system-wide SleepDisabled flag.
+    public static let closedLidSleepOwnsFlag = "WeakupClosedLidSleepOwnsFlag"
+
+    /// Whether Weakup's authorization installer last succeeded. Kept separately
+    /// from sudo preflight so authorization can still be removed when listing
+    /// requires a password or cannot access `/etc/sudoers.d`.
+    public static let closedLidAuthorizationInstalled = "WeakupClosedLidAuthorizationInstalled"
+
     // Notification Keys
 
     /// Whether notifications are enabled for timer expiry.
@@ -73,6 +86,9 @@ public enum UserDefaultsKeys {
         timerDuration,
         showCountdownInMenuBar,
         hasExplainedDisplayOff,
+        closedLidSleepEnabled,
+        closedLidSleepOwnsFlag,
+        closedLidAuthorizationInstalled,
         notificationsEnabled,
         language,
         theme,

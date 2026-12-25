@@ -153,3 +153,37 @@
 "onboarding_get_started" = "开始使用";
 "onboarding_skip" = "跳过";
 "onboarding_next" = "下一步";
+
+// Closed-Lid Sleep
+"closed_lid_retry_restore" = "恢复正常休眠…";
+"closed_lid_quit_restore_warning" = "未能恢复正常休眠";
+"closed_lid_quit_restore_detail" = "你的 Mac 合盖后可能仍然保持运行。请重新打开 Weakup，在设置中选择「恢复正常休眠」。";
+"closed_lid_sleep" = "合盖时保持唤醒";
+"closed_lid_sleep_description" = "使用 pmset 关闭系统睡眠，让 Mac 在合盖后继续运行。需要一次性管理员授权，停止防休眠时会恢复系统设置。";
+"closed_lid_authorization_prompt" = "Weakup 需要一次性管理员权限，以安装一个仅能更改“合盖时保持唤醒”设置的受限辅助工具。密码由 macOS 处理，Weakup 不会存储。";
+"closed_lid_remove_authorization_prompt" = "Weakup 将移除它为合盖防休眠添加的管理员授权。";
+"closed_lid_authorizing" = "正在等待管理员授权…";
+"closed_lid_authorized_idle" = "已授权 — 开启防休眠后生效";
+"closed_lid_active" = "已生效 — 合盖后 Mac 仍会保持运行";
+"closed_lid_not_authorized" = "尚未授权 — 开启时会请求一次管理员密码";
+"closed_lid_authorization_cancelled" = "已取消管理员授权。";
+"closed_lid_authorization_failed" = "管理员授权失败：%@";
+"closed_lid_not_authorized_error" = "需要管理员授权。请关闭再重新开启此设置以授权。";
+"closed_lid_command_failed" = "无法更改睡眠设置：%@";
+"closed_lid_verification_failed" = "睡眠设置未生效：%@";
+"closed_lid_restore_failed" = "无法恢复正常睡眠：%@";
+"closed_lid_remove_authorization" = "移除授权";
+"closed_lid_remove_authorization_confirm" = "要移除“合盖防休眠”的管理员授权吗？将删除限定范围的辅助工具授权。";
+"closed_lid_applying" = "正在应用睡眠设置…";
+"closed_lid_detail_missing_sleep_setting" = "pmset 未报告可读取的睡眠设置。";
+"closed_lid_detail_sleep_not_confirmed" = "macOS 未确认睡眠设置已生效。";
+"closed_lid_detail_sleep_still_disabled" = "尝试恢复后，系统睡眠仍处于禁用状态。";
+"closed_lid_detail_rule_not_verified" = "辅助工具和管理员规则已安装，但权限检查未通过。";
+"closed_lid_detail_rule_not_removed" = "移除后权限检查仍然通过。可能有其他策略允许运行该辅助工具。";
+"closed_lid_detail_no_pending_request" = "该合盖操作已取消，因为对应的恢复请求已不再等待处理。";
+"closed_lid_detail_marker_not_removed" = "已恢复正常睡眠，但 Weakup 无法移除恢复标记。请再次尝试恢复。";
+"closed_lid_detail_lock_unavailable" = "Weakup 无法获取用于协调睡眠更改的锁。请重试。";
+"closed_lid_detail_live_token_write_failed" = "Weakup 无法写入实时会话 token 文件。请检查可用存储空间和权限后重试。";
+"closed_lid_detail_helper_rejected" = "合盖辅助工具无法完成请求。";
+"closed_lid_detail_launch_failed" = "Weakup 无法启动命令：%@";
+"closed_lid_detail_exit_status" = "命令退出状态为 %d。";

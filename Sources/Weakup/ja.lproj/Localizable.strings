@@ -153,3 +153,37 @@
 "onboarding_get_started" = "始める";
 "onboarding_skip" = "スキップ";
 "onboarding_next" = "次へ";
+
+// Closed-Lid Sleep
+"closed_lid_retry_restore" = "通常のスリープに戻す…";
+"closed_lid_quit_restore_warning" = "通常のスリープに戻せませんでした";
+"closed_lid_quit_restore_detail" = "Mac の蓋を閉じても動作し続ける場合があります。Weakup を開き直し、設定で「通常のスリープに戻す」を選んでください。";
+"closed_lid_sleep" = "蓋を閉じてもスリープしない";
+"closed_lid_sleep_description" = "pmset でシステムのスリープを無効にし、蓋を閉じても Mac が動き続けるようにします。初回のみ管理者認証が必要で、スリープ防止を停止すると元に戻ります。";
+"closed_lid_authorization_prompt" = "Weakup が蓋を閉じた状態のスリープ設定を変更できる限定ヘルパーをインストールするために、管理者権限を一度だけ要求します。パスワードは macOS が処理し、Weakup は保存しません。";
+"closed_lid_remove_authorization_prompt" = "Weakup が追加した蓋を閉じた状態のスリープ防止用の管理者権限を削除します。";
+"closed_lid_authorizing" = "管理者認証を待っています…";
+"closed_lid_authorized_idle" = "認証済み — スリープ防止をオンにすると有効になります";
+"closed_lid_active" = "有効 — 蓋を閉じても Mac は動作を続けます";
+"closed_lid_not_authorized" = "未認証 — オンにすると管理者パスワードを一度だけ要求します";
+"closed_lid_authorization_cancelled" = "管理者認証がキャンセルされました。";
+"closed_lid_authorization_failed" = "管理者認証に失敗しました：%@";
+"closed_lid_not_authorized_error" = "管理者認証が必要です。設定をオフにしてからもう一度オンにしてください。";
+"closed_lid_command_failed" = "スリープ設定を変更できませんでした：%@";
+"closed_lid_verification_failed" = "スリープ設定が反映されませんでした：%@";
+"closed_lid_restore_failed" = "通常のスリープ設定に戻せませんでした：%@";
+"closed_lid_remove_authorization" = "認証を削除";
+"closed_lid_remove_authorization_confirm" = "蓋を閉じた状態のスリープ防止の管理者認証を削除しますか？限定されたヘルパーの認証が削除されます。";
+"closed_lid_applying" = "スリープ設定を適用しています…";
+"closed_lid_detail_missing_sleep_setting" = "pmset から読み取り可能なスリープ設定が返されませんでした。";
+"closed_lid_detail_sleep_not_confirmed" = "macOS でスリープ設定の反映を確認できませんでした。";
+"closed_lid_detail_sleep_still_disabled" = "復元を試みましたが、スリープはまだ無効になっています。";
+"closed_lid_detail_rule_not_verified" = "ヘルパーと管理者ルールはインストールされましたが、権限チェックに失敗しました。";
+"closed_lid_detail_rule_not_removed" = "削除後も権限チェックが成功します。別のポリシーがヘルパーを許可している可能性があります。";
+"closed_lid_detail_no_pending_request" = "対応する復元リクエストが保留中でなくなったため、蓋の操作をキャンセルしました。";
+"closed_lid_detail_marker_not_removed" = "通常のスリープに戻りましたが、Weakup は復元マーカーを削除できませんでした。もう一度復元してください。";
+"closed_lid_detail_lock_unavailable" = "スリープ変更を調整するロックを取得できませんでした。もう一度お試しください。";
+"closed_lid_detail_live_token_write_failed" = "Weakup はライブセッションのトークンファイルを書き込めませんでした。空き容量と権限を確認して再試行してください。";
+"closed_lid_detail_helper_rejected" = "蓋用ヘルパーはリクエストを完了できませんでした。";
+"closed_lid_detail_launch_failed" = "Weakup はコマンドを起動できませんでした：%@";
+"closed_lid_detail_exit_status" = "コマンドはステータス %d で終了しました。";

@@ -665,4 +665,119 @@ extension L10n {
     public var onboardingNext: String {
         string(forKey: "onboarding_next")
     }
+
+    // MARK: Closed-Lid Sleep
+
+    public var closedLidSleep: String {
+        string(forKey: "closed_lid_sleep")
+    }
+
+    public var closedLidSleepDescription: String {
+        string(forKey: "closed_lid_sleep_description")
+    }
+
+    public var closedLidAuthorizationPrompt: String {
+        string(forKey: "closed_lid_authorization_prompt")
+    }
+
+    public var closedLidRemoveAuthorizationPrompt: String {
+        string(forKey: "closed_lid_remove_authorization_prompt")
+    }
+
+    public var closedLidAuthorizing: String {
+        string(forKey: "closed_lid_authorizing")
+    }
+
+    public var closedLidAuthorizedIdle: String {
+        string(forKey: "closed_lid_authorized_idle")
+    }
+
+    public var closedLidActive: String {
+        string(forKey: "closed_lid_active")
+    }
+
+    public var closedLidNotAuthorized: String {
+        string(forKey: "closed_lid_not_authorized")
+    }
+
+    public var closedLidAuthorizationCancelled: String {
+        string(forKey: "closed_lid_authorization_cancelled")
+    }
+
+    public var closedLidNotAuthorizedError: String {
+        string(forKey: "closed_lid_not_authorized_error")
+    }
+
+    public var closedLidRemoveAuthorization: String {
+        string(forKey: "closed_lid_remove_authorization")
+    }
+
+    public var closedLidRemoveAuthorizationConfirm: String {
+        string(forKey: "closed_lid_remove_authorization_confirm")
+    }
+
+    public var closedLidApplying: String {
+        string(forKey: "closed_lid_applying")
+    }
+
+    public var closedLidRetryRestore: String {
+        string(forKey: "closed_lid_retry_restore")
+    }
+
+    public var closedLidQuitRestoreWarning: String {
+        string(forKey: "closed_lid_quit_restore_warning")
+    }
+
+    public var closedLidQuitRestoreDetail: String {
+        string(forKey: "closed_lid_quit_restore_detail")
+    }
+
+    public func closedLidAuthorizationFailed(detail: String) -> String {
+        String(format: string(forKey: "closed_lid_authorization_failed"), detail)
+    }
+
+    public func closedLidCommandFailed(detail: String) -> String {
+        String(format: string(forKey: "closed_lid_command_failed"), detail)
+    }
+
+    public func closedLidVerificationFailed(detail: String) -> String {
+        String(format: string(forKey: "closed_lid_verification_failed"), detail)
+    }
+
+    public func closedLidRestoreFailed(detail: String) -> String {
+        String(format: string(forKey: "closed_lid_restore_failed"), detail)
+    }
+
+    /// Resolves the app-authored part of a closed-lid error for display. Raw
+    /// output from an external command is passed through as diagnostic detail.
+    public func closedLidFailureDetail(_ detail: ClosedLidFailureDetail) -> String {
+        switch detail {
+        case .missingSleepSetting:
+            string(forKey: "closed_lid_detail_missing_sleep_setting")
+        case .sleepSettingNotConfirmed:
+            string(forKey: "closed_lid_detail_sleep_not_confirmed")
+        case .sleepSettingStillDisabled:
+            string(forKey: "closed_lid_detail_sleep_still_disabled")
+        case .ruleNotVerified:
+            string(forKey: "closed_lid_detail_rule_not_verified")
+        case .ruleNotRemoved:
+            string(forKey: "closed_lid_detail_rule_not_removed")
+        case .operationNoLongerPending:
+            string(forKey: "closed_lid_detail_no_pending_request")
+        case .recoveryMarkerNotRemoved:
+            string(forKey: "closed_lid_detail_marker_not_removed")
+        case .lockUnavailable:
+            string(forKey: "closed_lid_detail_lock_unavailable")
+        case .liveTokenWriteFailed:
+            string(forKey: "closed_lid_detail_live_token_write_failed")
+        case .helperRejectedRequest:
+            string(forKey: "closed_lid_detail_helper_rejected")
+        case let .commandOutput(output):
+            output
+        case let .launchFailed(message):
+            String(format: string(forKey: "closed_lid_detail_launch_failed"), message)
+        case let .exitStatus(code):
+            String(format: string(forKey: "closed_lid_detail_exit_status"), code)
+        }
+    }
 }
