@@ -22,6 +22,7 @@ struct ClosedLidPrivilegedHelperTests {
         let failDisableFile: URL
         let ignoreDisableFile: URL
         let rawOutputFile: URL
+        let bootFile: URL
     }
 
     private func makeHarness() throws -> Harness {
@@ -48,7 +49,8 @@ struct ClosedLidPrivilegedHelperTests {
             ignoreEnableFile: root.appendingPathComponent("ignore-enable"),
             failDisableFile: root.appendingPathComponent("fail-disable"),
             ignoreDisableFile: root.appendingPathComponent("ignore-disable"),
-            rawOutputFile: root.appendingPathComponent("raw-output")
+            rawOutputFile: root.appendingPathComponent("raw-output"),
+            bootFile: root.appendingPathComponent("boot-id")
         )
         let pmsetScript = #"""
         #!/bin/sh
@@ -100,6 +102,7 @@ struct ClosedLidPrivilegedHelperTests {
         """#
         try Data(pmsetScript.utf8).write(to: harness.pmset)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: harness.pmset.path)
+        try Data("boot-1\n".utf8).write(to: harness.bootFile)
         try installHelper(harness, userID: 501)
         return harness
     }
@@ -113,7 +116,8 @@ struct ClosedLidPrivilegedHelperTests {
             journalPath: journal.path,
             lockPath: harness.lock.path,
             helperPath: helper.path,
-            pmsetPath: harness.pmset.path
+            pmsetPath: harness.pmset.path,
+            bootIdentityCommand: "/bin/cat \(quote(harness.bootFile.path))"
         )
         try Data(helperScript.utf8).write(to: helper)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
@@ -475,6 +479,35 @@ struct ClosedLidPrivilegedHelperTests {
         #expect(try String(contentsOf: victimFile, encoding: .utf8) == "active\n")
         #expect(FileManager.default.fileExists(atPath: victimOwner.path))
         #expect(try state(harness))
+    }
+
+    @Test
+    func `A boot identity change expires previous-boot sessions before counting active users`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try installHelper(harness, userID: 502)
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.acquire, on: harness) == 0)
+        #expect(try state(harness))
+        #expect(try leaseStatus(harness) == "active")
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
+
+        // A reboot clears SleepDisabled and changes the boot identity while
+        // UID 501's persistent session record is still on disk.
+        try setState(harness, false)
+        try Data("boot-2\n".utf8).write(to: harness.bootFile)
+        #expect(try run(.begin, on: harness, userID: 502) == 0)
+        #expect(try run(.acquire, on: harness, userID: 502) == 0)
+        #expect(try state(harness))
+        #expect(try leaseStatus(harness) == nil)
+        #expect(try leaseStatus(harness, userID: 502) == "active")
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
+
+        #expect(try run(.release, on: harness, userID: 502) == 0)
+        #expect(try !state(harness), "The final release must not be blocked by a previous-boot session")
+        #expect(try leaseStatus(harness, userID: 502) == nil)
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
+        #expect(try log(harness) == ["apply", "apply", "restore"])
     }
 
     @Test

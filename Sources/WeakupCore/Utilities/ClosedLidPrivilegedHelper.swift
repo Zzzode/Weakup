@@ -67,7 +67,8 @@ public enum ClosedLidPrivilegedHelper {
         journalPath: String? = nil,
         lockPath: String = lockPath,
         helperPath: String? = nil,
-        pmsetPath: String = "/usr/bin/pmset"
+        pmsetPath: String = "/usr/bin/pmset",
+        bootIdentityCommand: String = "/usr/sbin/sysctl -n kern.bootsessionuuid"
     )
         -> String
     {
@@ -95,6 +96,7 @@ public enum ClosedLidPrivilegedHelper {
         SESSIONS_DIR=\#(sessionsDirectory)
         STATE_DIR=\#(state)
         OWNER_PATH="$STATE_DIR/owner"
+        BOOT_FILE="$STATE_DIR/boot"
         LOCK_PATH=\#(lockFile)
         HELPER_PATH=\#(helper)
         PMSET_PATH=\#(pmset)
@@ -131,6 +133,19 @@ public enum ClosedLidPrivilegedHelper {
             if [ -e "$OWNER_PATH" ] && [ ! -f "$OWNER_PATH" ]; then exit 69; fi
         }
 
+        ensure_state_dirs
+        if [ -L "$BOOT_FILE" ] || { [ -e "$BOOT_FILE" ] && [ ! -f "$BOOT_FILE" ]; }; then exit 69; fi
+        if ! BOOT_ID=$(\#(bootIdentityCommand)); then exit 69; fi
+        OLD_BOOT=''
+        if [ -f "$BOOT_FILE" ]; then OLD_BOOT=$(/usr/bin/head -n 1 "$BOOT_FILE" 2>/dev/null || true); fi
+        if [ "$OLD_BOOT" != "$BOOT_ID" ]; then
+            for FILE in "$SESSIONS_DIR"/*; do
+                if [ -f "$FILE" ]; then /bin/rm -f "$FILE" || exit 69; fi
+            done
+            /bin/rm -f "$OWNER_PATH" || exit 69
+            /usr/bin/printf '%s\n' "$BOOT_ID" > "$BOOT_FILE" || exit 69
+        fi
+
         other_active_session() {
             for FILE in "$SESSIONS_DIR"/*; do
                 [ -f "$FILE" ] || continue
@@ -142,7 +157,6 @@ public enum ClosedLidPrivilegedHelper {
         }
 
         if [ "$MODE" = "begin" ]; then
-            ensure_state_dirs
             if [ -e "$JOURNAL_PATH" ] && [ ! -f "$JOURNAL_PATH" ]; then exit 69; fi
             STATUS=''
             if [ -f "$JOURNAL_PATH" ]; then
@@ -196,7 +210,6 @@ public enum ClosedLidPrivilegedHelper {
         }
 
         if [ "$MODE" = "acquire" ]; then
-            ensure_state_dirs
             if [ -L "$JOURNAL_PATH" ] || [ ! -f "$JOURNAL_PATH" ]; then exit 66; fi
             if ! STATE=$(read_state); then exit 67; fi
             if [ "$STATE" = "enabled" ]; then
