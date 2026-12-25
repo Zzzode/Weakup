@@ -304,7 +304,7 @@ public final class ClosedLidSleepManager: ObservableObject {
             ] + Self.helperArguments(for: operation))
             guard result?.exitCode == 0 else {
                 isAuthorized = false
-                hasManagedAuthorization = Self.managedHelperFileExists()
+                hasManagedAuthorization = Self.managedAuthorizationArtifactExists()
                     || defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
                 return
             }
@@ -317,7 +317,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         ] + Self.helperArguments(for: .probe))
         guard probe?.exitCode == 0 else {
             isAuthorized = false
-            hasManagedAuthorization = Self.managedHelperFileExists()
+            hasManagedAuthorization = Self.managedAuthorizationArtifactExists()
                 || defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
             return
         }
@@ -338,10 +338,12 @@ public final class ClosedLidSleepManager: ObservableObject {
         ]
     }
 
-    nonisolated private static func managedHelperFileExists(userID: uid_t = getuid()) -> Bool {
+    nonisolated private static func managedAuthorizationArtifactExists(userID: uid_t = getuid()) -> Bool {
         var isDirectory: ObjCBool = false
-        let path = ClosedLidPrivilegedHelper.helperPath(forUser: userID)
-        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
+        let helperPath = ClosedLidPrivilegedHelper.helperPath(forUser: userID)
+        let markerPath = ClosedLidPrivilegedHelper.managedRuleMarker(forUser: userID)
+        return (FileManager.default.fileExists(atPath: helperPath, isDirectory: &isDirectory) && !isDirectory.boolValue)
+            || FileManager.default.fileExists(atPath: markerPath)
     }
 
     /// Enables or disables the setting.
@@ -878,6 +880,8 @@ public final class ClosedLidSleepManager: ObservableObject {
         )
         let encodedHelper = Data(helperSource.utf8).base64EncodedString()
         let helperDirectory = URL(fileURLWithPath: resolvedHelperPath).deletingLastPathComponent().path
+        let markerPath = URL(fileURLWithPath: resolvedHelperPath).deletingLastPathComponent()
+            .appendingPathComponent(".weakup-closed-lid-managed-\(userID)", isDirectory: false).path
         return """
         set -e
         umask 077
@@ -885,14 +889,17 @@ public final class ClosedLidSleepManager: ObservableObject {
         SUDOERS_DIR=\(shellLiteral(sudoersDirectory))
         HELPER=\(shellLiteral(resolvedHelperPath))
         HELPER_DIR=\(shellLiteral(helperDirectory))
+        MARKER=\(shellLiteral(markerPath))
         OWNER=\(shellLiteral(helperOwner))
         if [ -L "$HELPER_DIR" ]; then exit 1; fi
+        if [ -L "$MARKER" ] || { [ -e "$MARKER" ] && [ ! -f "$MARKER" ]; }; then exit 1; fi
         if [ ! -d "$HELPER_DIR" ]; then
             /bin/mkdir -m 0755 "$HELPER_DIR"
             /usr/sbin/chown "$OWNER" "$HELPER_DIR"
         fi
         RULE_FILE="$(/usr/bin/mktemp "$SUDOERS_DIR/.weakup-sudoers.XXXXXX")"
         HELPER_FILE="$(/usr/bin/mktemp "$HELPER_DIR/.weakup-helper.XXXXXX")"
+        MARKER_FILE="$(/usr/bin/mktemp "$HELPER_DIR/.weakup-managed.XXXXXX")"
         RULE_BACKUP=''
         HELPER_BACKUP=''
         INSTALLED_RULE=0
@@ -919,7 +926,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         cleanup() {
             set +e
             if [ "$SUCCESS" -ne 1 ]; then rollback; fi
-            for FILE in "$RULE_FILE" "$HELPER_FILE" "$RULE_BACKUP" "$HELPER_BACKUP"; do
+            for FILE in "$RULE_FILE" "$HELPER_FILE" "$MARKER_FILE" "$RULE_BACKUP" "$HELPER_BACKUP"; do
                 if [ -n "$FILE" ]; then /bin/rm -f "$FILE"; fi
             done
         }
@@ -953,6 +960,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         /bin/mv -f "$RULE_FILE" "$DEST"
         INSTALLED_RULE=1
         if ! \(validateFullConfig); then exit 1; fi
+        /bin/mv -f "$MARKER_FILE" "$MARKER"
         SUCCESS=1
         """
     }
@@ -965,10 +973,13 @@ public final class ClosedLidSleepManager: ObservableObject {
         -> String
     {
         let resolvedHelperPath = helperPath ?? ClosedLidPrivilegedHelper.helperPath(forUser: userID)
+        let markerPath = URL(fileURLWithPath: resolvedHelperPath).deletingLastPathComponent()
+            .appendingPathComponent(".weakup-closed-lid-managed-\(userID)", isDirectory: false).path
         return """
         set -e
         DEST=\(shellLiteral(sudoersPath))
         HELPER=\(shellLiteral(resolvedHelperPath))
+        MARKER=\(shellLiteral(markerPath))
         if [ -L "$DEST" ]; then exit 1; fi
         if [ -e "$DEST" ]; then
             [ -f "$DEST" ] || exit 1
@@ -979,8 +990,11 @@ public final class ClosedLidSleepManager: ObservableObject {
         fi
         if [ -L "$HELPER" ]; then exit 1; fi
         if [ -e "$HELPER" ] && [ ! -f "$HELPER" ]; then exit 1; fi
+        if [ -L "$MARKER" ]; then exit 1; fi
+        if [ -e "$MARKER" ] && [ ! -f "$MARKER" ]; then exit 1; fi
         if [ -e "$HELPER" ]; then /bin/rm -f "$HELPER"; fi
         if [ -e "$DEST" ]; then /bin/rm -f "$DEST"; fi
+        if [ -e "$MARKER" ]; then /bin/rm -f "$MARKER"; fi
         """
     }
 

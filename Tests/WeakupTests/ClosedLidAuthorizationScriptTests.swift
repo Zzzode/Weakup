@@ -112,7 +112,9 @@ struct ClosedLidAuthorizationScriptTests {
         #expect(try mode(harness.sudoersPath) == 0o440)
         #expect(try mode(harness.helperPath) == 0o755)
         #expect(try visibleNames(in: harness.sudoersDirectory) == ["weakup-disablesleep-501"])
-        #expect(try visibleNames(in: harness.helperDirectory) == ["com.weakup.closed-lid-helper-501"])
+        #expect(try visibleNames(in: harness.helperDirectory) == [
+            ".weakup-closed-lid-managed-501", "com.weakup.closed-lid-helper-501"
+        ])
 
         // An older managed rule may have different contents and permissions.
         let oldRule = """
@@ -137,7 +139,9 @@ struct ClosedLidAuthorizationScriptTests {
         #expect(try mode(harness.sudoersPath) == 0o644)
         #expect(try mode(harness.helperPath) == 0o700)
         #expect(try visibleNames(in: harness.sudoersDirectory) == ["weakup-disablesleep-501"])
-        #expect(try visibleNames(in: harness.helperDirectory) == ["com.weakup.closed-lid-helper-501"])
+        #expect(try visibleNames(in: harness.helperDirectory) == [
+            ".weakup-closed-lid-managed-501", "com.weakup.closed-lid-helper-501"
+        ])
 
         // A valid upgrade repairs both files and their permissions.
         let upgraded = try run(installScript(harness, validation: "/usr/bin/true"))
@@ -188,11 +192,14 @@ struct ClosedLidAuthorizationScriptTests {
         try Data("user 502 helper script".utf8).write(to: otherHelper)
         try Data(ClosedLidSleepManager.sudoersRule(userID: harness.userID, helperPath: harness.helperPath.path).utf8)
             .write(to: harness.sudoersPath)
+        let marker = harness.helperDirectory.appendingPathComponent(".weakup-closed-lid-managed-501")
+        try Data().write(to: marker)
 
         let removed = try run(removeScript(harness))
         #expect(removed.exitCode == 0, "Unexpected removal output: \(removed.stdout)")
         #expect(!FileManager.default.fileExists(atPath: harness.sudoersPath.path))
         #expect(!FileManager.default.fileExists(atPath: harness.helperPath.path))
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
         #expect(FileManager.default.fileExists(atPath: otherHelper.path))
         #expect(try String(contentsOf: otherHelper, encoding: .utf8) == "user 502 helper script")
 

@@ -27,6 +27,15 @@ public enum ClosedLidPrivilegedHelper {
     /// symlink into an unrelated directory.
     static let stateDirectory = "/Library/PrivilegedHelperTools/.weakup-closed-lid-state"
 
+    /// Root-owned marker that records a managed authorization for one UID even
+    /// if the helper file or local install preference is later lost.
+    static func managedRuleMarker(forUser userID: uid_t = getuid()) -> String {
+        URL(fileURLWithPath: helperPath(forUser: userID))
+            .deletingLastPathComponent()
+            .appendingPathComponent(".weakup-closed-lid-managed-\(userID)", isDirectory: false)
+            .path
+    }
+
     /// A persistent lock path shared by every user. The helper must not unlink
     /// it: unlinking a held lock allows a waiter to lock a new inode while
     /// another process still holds the old one.
