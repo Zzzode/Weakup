@@ -581,9 +581,10 @@ struct ClosedLidPrivilegedHelperTests {
         defer { clean(harness) }
         #expect(try run(.begin, on: harness) == 0)
         #expect(try run(.acquire, on: harness) == 0)
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: harness.root.path)
+        #expect(FileManager.default.fileExists(atPath: harness.lock.path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: harness.lock.path)
         defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: harness.root.path)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: harness.lock.path)
         }
 
         let started = Date()
@@ -593,9 +594,23 @@ struct ClosedLidPrivilegedHelperTests {
         #expect(try leaseStatus(harness) == "active")
         #expect(FileManager.default.fileExists(atPath: harness.owner.path))
 
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: harness.root.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: harness.lock.path)
         #expect(try run(.release, on: harness) == 0)
         #expect(try !state(harness))
+    }
+
+    @Test
+    func `A leftover lock file with a dead PID does not block or get deleted`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try Data("999999\n".utf8).write(to: harness.lock)
+
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.acquire, on: harness) == 0)
+        #expect(try run(.release, on: harness) == 0)
+        #expect(try !state(harness))
+        #expect(FileManager.default.fileExists(atPath: harness.lock.path))
+        #expect(try String(contentsOf: harness.lock, encoding: .utf8) == "999999\n")
     }
 
     @Test
@@ -748,7 +763,8 @@ struct ClosedLidPrivilegedHelperTests {
             userID: 501, journalPath: harness.journal.path, helperPath: harness.helper.path
         )
         #expect(!script.contains("/usr/bin/lockf"))
-        #expect(script.contains("/usr/bin/shlock"))
+        #expect(!script.contains("/usr/bin/shlock"))
+        #expect(script.contains("flock"))
     }
 
     @Test

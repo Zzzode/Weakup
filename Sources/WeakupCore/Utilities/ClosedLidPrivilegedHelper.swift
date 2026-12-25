@@ -134,44 +134,50 @@ public enum ClosedLidPrivilegedHelper {
         if [ "$#" -ne 2 ]; then exit 64; fi
         MODE="$1"
         USER_ARG="$2"
+        LOCKED_CHILD=0
         case "$MODE" in
             acquire|begin|release|register|probe) ;;
+            locked:acquire) MODE=acquire; LOCKED_CHILD=1 ;;
+            locked:begin) MODE=begin; LOCKED_CHILD=1 ;;
+            locked:release) MODE=release; LOCKED_CHILD=1 ;;
+            locked:register) MODE=register; LOCKED_CHILD=1 ;;
             *) exit 64 ;;
         esac
         if [ "$USER_ARG" != "$EXPECTED_UID" ]; then exit 64; fi
         if [ "$MODE" = "probe" ]; then exit 0; fi
 
-        SESSION_TOKEN=''
-        if ! IFS= read -r -t 5 -n 64 SESSION_TOKEN; then exit 64; fi
+        if [ "$LOCKED_CHILD" -eq 1 ]; then
+            SESSION_TOKEN="${WEAKUP_SESSION_TOKEN-}"
+            unset WEAKUP_SESSION_TOKEN
+        else
+            SESSION_TOKEN=''
+            if ! IFS= read -r -t 5 -n 64 SESSION_TOKEN; then exit 64; fi
+            case "$SESSION_TOKEN" in
+                ''|*[!A-Za-z0-9-]*) exit 64 ;;
+            esac
+            if [ "${#SESSION_TOKEN}" -lt 16 ]; then exit 64; fi
+            if [ ! -x /usr/bin/perl ]; then exit 69; fi
+            WEAKUP_SESSION_TOKEN="$SESSION_TOKEN"
+            export WEAKUP_SESSION_TOKEN
+            exec /usr/bin/perl -MFcntl=O_RDWR,O_CREAT,O_NOFOLLOW,F_SETFD,:flock -e '
+                use strict;
+                use warnings;
+                my ($lock, $helper, $mode, $uid) = @ARGV;
+                sysopen(my $fh, $lock, O_RDWR|O_CREAT|O_NOFOLLOW, 0600) or exit 69;
+                fcntl($fh, F_SETFD, 0) or exit 69;
+                my $attempts = 0;
+                until (flock($fh, LOCK_EX | LOCK_NB)) {
+                    exit 69 if ++$attempts >= 600;
+                    select(undef, undef, undef, 0.05);
+                }
+                exec("/bin/sh", $helper, "locked:$mode", $uid) or exit 69;
+            ' "$LOCK_PATH" "$HELPER_PATH" "$MODE" "$USER_ARG"
+        fi
         case "$SESSION_TOKEN" in
             ''|*[!A-Za-z0-9-]*) exit 64 ;;
         esac
-        if [ "${#SESSION_TOKEN}" -lt 16 ]; then exit 64; fi
+        if [ "${#SESSION_TOKEN}" -lt 16 ] || [ "${#SESSION_TOKEN}" -gt 64 ]; then exit 64; fi
 
-        if [ ! -x /usr/bin/shlock ]; then exit 69; fi
-        LOCK_ATTEMPTS=0
-        LOCK_FAILURE_ATTEMPTS=0
-        while ! /usr/bin/shlock -f "$LOCK_PATH" -p "$$"; do
-            LOCK_HOLDER=''
-            if [ -f "$LOCK_PATH" ] && [ ! -L "$LOCK_PATH" ]; then
-                IFS= read -r LOCK_HOLDER < "$LOCK_PATH" || true
-            fi
-            case "$LOCK_HOLDER" in
-                ''|*[!0-9]*) LOCK_HOLDER='' ;;
-            esac
-            if [ -n "$LOCK_HOLDER" ] && /bin/kill -0 "$LOCK_HOLDER" 2>/dev/null; then
-                LOCK_ATTEMPTS=$((LOCK_ATTEMPTS + 1))
-                if [ "$LOCK_ATTEMPTS" -ge 600 ]; then exit 69; fi
-            else
-                if [ -f "$LOCK_PATH" ] && [ ! -L "$LOCK_PATH" ]; then
-                    /bin/rm -f "$LOCK_PATH" || exit 69
-                fi
-                LOCK_FAILURE_ATTEMPTS=$((LOCK_FAILURE_ATTEMPTS + 1))
-                if [ "$LOCK_FAILURE_ATTEMPTS" -ge 20 ]; then exit 69; fi
-            fi
-            /bin/sleep 0.05
-        done
-        trap '/bin/rm -f "$LOCK_PATH"' EXIT
         if [ -L "$STATE_DIR" ] || [ -L "$SESSIONS_DIR" ] || [ -L "$OWNER_PATH" ] \
             || [ -L "$CURRENT_TOKEN_FILE" ] || [ -L "$RETIRED_DIR" ]; then exit 69; fi
 
