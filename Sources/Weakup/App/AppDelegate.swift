@@ -21,8 +21,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var viewModelObserver: Any?
     private var lastIsActive = false
     private var didRequestQuitFromMenu = false
+    private var isSecondaryInstance = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if yieldToExistingInstance() {
+            isSecondaryInstance = true
+            NSApp.terminate(nil)
+            return
+        }
         setupStatusBar()
         setupHotkeys()
         setupIconChangeCallback()
@@ -37,6 +43,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if onboardingManager.shouldShowOnboarding {
             showOnboarding()
         }
+    }
+
+    private func yieldToExistingInstance() -> Bool {
+        guard let bundleIdentifier = Bundle.main.bundleIdentifier else { return false }
+        let currentPID = ProcessInfo.processInfo.processIdentifier
+        let otherPIDs = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
+            .filter { !$0.isTerminated && $0.processIdentifier != currentPID }
+            .map(\.processIdentifier)
+        return SingleInstancePolicy.isSecondary(currentPID: currentPID, otherPIDs: otherPIDs)
     }
 
     private func setupStatusBar() {
@@ -278,6 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if isSecondaryInstance { return .terminateNow }
         // Lowering SleepDisabled needs a short privileged command. Give
         // it time to run instead of risking a Mac that stays awake after quit.
         guard closedLidSleepManager.requiresRestoreOnTermination else {

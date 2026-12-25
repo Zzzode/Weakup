@@ -19,6 +19,7 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
     var probeFails = false
     var failBegin = false
     var removeScriptFailsAfterPartialRemoval = false
+    var removeScriptLeavesUnrelatedSudoPermissions = false
     var failApply = false
     var failRestore = false
     var failRead = false
@@ -135,7 +136,12 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
             if Self.isInteractiveRestoreScript(shellScript) {
                 _sleepDisabled = false
             } else {
-                _authorized = false
+                if removeScriptLeavesUnrelatedSudoPermissions {
+                    _authorized = true
+                    probeFails = true
+                } else {
+                    _authorized = false
+                }
             }
             return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
         }

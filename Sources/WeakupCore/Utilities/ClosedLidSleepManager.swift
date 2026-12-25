@@ -316,7 +316,8 @@ public final class ClosedLidSleepManager: ObservableObject {
         ] + Self.helperArguments(for: .probe))
         guard probe?.exitCode == 0 else {
             isAuthorized = false
-            hasManagedAuthorization = true
+            hasManagedAuthorization = Self.managedHelperFileExists()
+                || defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
             return
         }
         isAuthorized = true
@@ -334,6 +335,12 @@ public final class ClosedLidSleepManager: ObservableObject {
             operation.rawValue,
             String(userID)
         ]
+    }
+
+    nonisolated private static func managedHelperFileExists(userID: uid_t = getuid()) -> Bool {
+        var isDirectory: ObjCBool = false
+        let path = ClosedLidPrivilegedHelper.helperPath(forUser: userID)
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
     }
 
     /// Enables or disables the setting.

@@ -265,6 +265,19 @@ struct ClosedLidSleepManagerTests {
     }
 
     @Test
+    func `Unrelated sudo permissions do not make a removed grant appear managed`() async {
+        let fixture = makeFixture()
+        defer { clean(fixture) }
+        fixture.fake.removeScriptLeavesUnrelatedSudoPermissions = true
+        #expect(await fixture.manager.authorize())
+
+        await fixture.manager.removeAuthorization()
+        #expect(!fixture.manager.isAuthorized)
+        #expect(!fixture.manager.hasManagedAuthorization)
+        #expect(fixture.manager.lastError == nil)
+    }
+
+    @Test
     func `Removing authorization is refused while the sleep flag cannot be restored`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
@@ -656,7 +669,7 @@ struct ClosedLidSleepManagerTests {
         fixture.fake.probeFails = true
         await fixture.manager.refreshAuthorization()
         #expect(!fixture.manager.isAuthorized)
-        #expect(fixture.manager.hasManagedAuthorization)
+        #expect(!fixture.manager.hasManagedAuthorization)
 
         #expect(await fixture.manager.authorize())
         #expect(fixture.fake.adminScripts.count == 1)
