@@ -209,18 +209,31 @@ public enum ClosedLidPrivilegedHelper {
             if ! other_active_session; then /bin/rm -f "$OWNER_PATH"; fi
         }
 
+        write_active_atomically() {
+            TEMP=$(/usr/bin/mktemp "$SESSIONS_DIR/.session.XXXXXX") || return 69
+            if ! /usr/bin/printf 'active\n' > "$TEMP"; then
+                /bin/rm -f "$TEMP"
+                return 69
+            fi
+            if ! /bin/mv -f "$TEMP" "$JOURNAL_PATH"; then
+                /bin/rm -f "$TEMP"
+                return 69
+            fi
+            return 0
+        }
+
         if [ "$MODE" = "acquire" ]; then
             if [ -L "$JOURNAL_PATH" ] || [ ! -f "$JOURNAL_PATH" ]; then exit 66; fi
             if ! STATE=$(read_state); then exit 67; fi
             if [ "$STATE" = "enabled" ]; then
                 if [ -f "$OWNER_PATH" ]; then
-                    /usr/bin/printf 'active\n' > "$JOURNAL_PATH" || exit 69
+                    write_active_atomically || exit 69
                     exit 0
                 fi
                 /bin/rm -f "$JOURNAL_PATH"
                 exit 70
             fi
-            /usr/bin/printf 'active\n' > "$JOURNAL_PATH" || exit 69
+            write_active_atomically || exit 69
             : > "$OWNER_PATH" || { rollback_acquire; exit 69; }
             if "$PMSET_PATH" -a disablesleep 1; then
                 :

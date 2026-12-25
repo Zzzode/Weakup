@@ -585,6 +585,14 @@ public final class ClosedLidSleepManager: ObservableObject {
             isApplied = false
             return
         }
+        guard wantsStrongSleep else {
+            // Cancellation (stop, setting off, or termination) can arrive
+            // while begin is awaiting the helper lock. Drop the intent before
+            // launching acquire so a cancelled session cannot enable sleep.
+            isApplied = false
+            _ = await restoreOwnedSleepFlag()
+            return
+        }
 
         let failure: ClosedLidSleepError
         do {

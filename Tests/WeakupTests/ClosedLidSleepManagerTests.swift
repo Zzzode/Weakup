@@ -648,6 +648,24 @@ struct ClosedLidSleepManagerTests {
     }
 
     @Test
+    func `Cancellation while begin is pending releases the intent without acquiring`() async {
+        let fixture = makeFixture()
+        defer { clean(fixture) }
+        #expect(await fixture.manager.authorize())
+        fixture.manager.setEnabled(true)
+        fixture.executor.holdNextBegin()
+        fixture.manager.setSleepPreventionActive(true)
+        #expect(await waitUntil { fixture.executor.isBeginWaiting })
+
+        fixture.manager.setSleepPreventionActive(false)
+        fixture.executor.resumeBegin()
+        #expect(await waitUntil { !fixture.manager.hasPendingRestore && !fixture.manager.isApplying })
+        #expect(fixture.fake.helperOperations == ["begin", "release"])
+        #expect(!fixture.fake.isSleepDisabled)
+        #expect(!fixture.manager.isApplied)
+    }
+
+    @Test
     func `Interactive recovery can restore after the grant was removed externally`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
@@ -699,8 +717,11 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
     private let fake: FakeClosedLidSystem
     private let lock = NSLock()
     private let enableGate = DispatchSemaphore(value: 0)
+    private let beginGate = DispatchSemaphore(value: 0)
     private var holdEnable = false
     private var waitingOnEnable = false
+    private var holdBegin = false
+    private var waitingOnBegin = false
     private var failNextRead = false
     private var failReadAfterHeldEnable = false
     private var rejectClear = false
@@ -712,6 +733,7 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
     init(fake: FakeClosedLidSystem) { self.fake = fake }
 
     var isEnableWaiting: Bool { lock.withLock { waitingOnEnable } }
+    var isBeginWaiting: Bool { lock.withLock { waitingOnBegin } }
     var probedOperations: [String] { lock.withLock { probes } }
 
     func rejectRestoreProbe() { lock.withLock { rejectClear = true } }
@@ -729,6 +751,9 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
     }
 
     func resumeEnable() { enableGate.signal() }
+
+    func holdNextBegin() { lock.withLock { holdBegin = true } }
+    func resumeBegin() { beginGate.signal() }
 
     func run(executablePath: String, arguments: [String]) throws -> ShellCommandResult {
         if executablePath == "/usr/bin/sudo" {
@@ -759,6 +784,18 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
             if operation == .release, let code = releaseFailure {
                 return ShellCommandResult(exitCode: code, stdout: "", stderr: "")
             }
+            if operation == .begin {
+                let shouldWait = lock.withLock {
+                    guard holdBegin else { return false }
+                    holdBegin = false
+                    waitingOnBegin = true
+                    return true
+                }
+                if shouldWait {
+                    _ = beginGate.wait(timeout: .now() + 5)
+                    lock.withLock { waitingOnBegin = false }
+                }
+            }
             if operation == .acquire {
                 let shouldWait = lock.withLock {
                     guard holdEnable else { return false }
@@ -779,7 +816,7 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
                 try? FileManager.default.createDirectory(
                     at: journalToClear.deletingLastPathComponent(), withIntermediateDirectories: true
                 )
-                try? Data("pending\n".utf8).write(to: journalToClear)
+                try? Data("intent\n".utf8).write(to: journalToClear)
             }
             if operation == .release, result.exitCode == 0, let journalToClear {
                 try? FileManager.default.removeItem(at: journalToClear)

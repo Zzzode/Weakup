@@ -247,6 +247,29 @@ struct ClosedLidPrivilegedHelperTests {
     }
 
     @Test
+    func `A failed repeated acquire leaves the existing active record intact`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.acquire, on: harness) == 0)
+        let sessions = harness.journal.deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: sessions.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sessions.path) }
+
+        #expect(try run(.acquire, on: harness)
+            == ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue)
+        #expect(try state(harness))
+        #expect(try leaseStatus(harness) == "active")
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sessions.path)
+        #expect(try run(.release, on: harness) == 0)
+        #expect(try !state(harness))
+        #expect(try leaseStatus(harness) == nil)
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
+    }
+
+    @Test
     func `An externally enabled flag is not claimed, and an intent-only release leaves it alone`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }
