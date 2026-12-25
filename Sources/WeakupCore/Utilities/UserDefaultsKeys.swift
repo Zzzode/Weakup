@@ -42,6 +42,11 @@ public enum UserDefaultsKeys {
     /// Crash marker: whether Weakup raised the system-wide SleepDisabled flag.
     public static let closedLidSleepOwnsFlag = "WeakupClosedLidSleepOwnsFlag"
 
+    /// Whether Weakup's authorization installer last succeeded. Kept separately
+    /// from sudo preflight so authorization can still be removed when listing
+    /// requires a password or cannot access `/etc/sudoers.d`.
+    public static let closedLidAuthorizationInstalled = "WeakupClosedLidAuthorizationInstalled"
+
     // Notification Keys
 
     /// Whether notifications are enabled for timer expiry.
@@ -83,6 +88,7 @@ public enum UserDefaultsKeys {
         hasExplainedDisplayOff,
         closedLidSleepEnabled,
         closedLidSleepOwnsFlag,
+        closedLidAuthorizationInstalled,
         notificationsEnabled,
         language,
         theme,

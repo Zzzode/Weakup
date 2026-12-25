@@ -175,3 +175,15 @@
 "closed_lid_remove_authorization" = "Supprimer l’autorisation";
 "closed_lid_remove_authorization_confirm" = "Supprimer l’autorisation administrateur pour la prévention de veille capot fermé ? L’autorisation pmset sans mot de passe sera supprimée.";
 "closed_lid_applying" = "Application du réglage de veille…";
+"closed_lid_detail_missing_sleep_setting" = "pmset n’a pas renvoyé de réglage de veille lisible.";
+"closed_lid_detail_sleep_not_confirmed" = "macOS n’a pas confirmé la prise en compte du réglage de veille.";
+"closed_lid_detail_sleep_still_disabled" = "La veille du système est toujours désactivée après la tentative de rétablissement.";
+"closed_lid_detail_rule_not_verified" = "L’assistant et la règle administrateur ont été installés, mais la vérification des autorisations a échoué.";
+"closed_lid_detail_rule_not_removed" = "La vérification des autorisations réussit toujours après la suppression. Une autre règle autorise peut-être l’assistant.";
+"closed_lid_detail_no_pending_request" = "L’opération capot fermé a été annulée car sa demande de rétablissement n’est plus en attente.";
+"closed_lid_detail_marker_not_removed" = "La veille normale a été rétablie, mais Weakup n’a pas pu supprimer son marqueur de récupération. Réessayez de rétablir la veille.";
+"closed_lid_detail_marker_not_created" = "Weakup n’a pas pu créer son marqueur de récupération : %@";
+"closed_lid_detail_lock_unavailable" = "Weakup n’a pas pu obtenir le verrou qui coordonne les modifications de veille. Réessayez.";
+"closed_lid_detail_helper_rejected" = "L’assistant capot fermé n’a pas pu exécuter la demande.";
+"closed_lid_detail_launch_failed" = "Weakup n’a pas pu lancer la commande : %@";
+"closed_lid_detail_exit_status" = "La commande s’est terminée avec le statut %d.";

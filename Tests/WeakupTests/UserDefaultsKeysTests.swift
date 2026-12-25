@@ -158,7 +158,7 @@ struct UserDefaultsKeysTests {
 
     @Test("All array contains expected count")
     func allArrayContainsExpectedCount() {
-        #expect(UserDefaultsKeys.all.count == 14, "Should have 14 keys")
+        #expect(UserDefaultsKeys.all.count == 15, "Should have 15 keys")
     }
 
     @Test("All array contains sound enabled")

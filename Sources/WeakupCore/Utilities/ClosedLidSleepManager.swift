@@ -33,7 +33,7 @@ public enum ShellCommandExecutionError: Error, Equatable, Sendable, LocalizedErr
     public var errorDescription: String? {
         switch self {
         case let .failedToLaunch(message):
-            return message
+            message
         }
     }
 }
@@ -55,6 +55,9 @@ public protocol ShellCommandExecuting: Sendable {
 /// Using files instead of pipes avoids a deadlock when a command writes more
 /// than the pipe buffer before exiting.
 public struct ProcessShellCommandExecutor: ShellCommandExecuting {
+    /// Exit status reported when a command process could not be started.
+    public static let failureExitCode: Int32 = 125
+
     public init() {}
 
     public func run(executablePath: String, arguments: [String]) throws -> ShellCommandResult {
@@ -143,15 +146,34 @@ public enum ClosedLidSleepError: Error, Equatable, Sendable {
     /// The user dismissed the native authorization dialog.
     case authorizationCancelled
     /// Installing or removing the authorization failed.
-    case authorizationFailed(String)
+    case authorizationFailed(ClosedLidFailureDetail)
     /// No administrator authorization has been granted yet.
     case notAuthorized
     /// `pmset` could not be run or returned a non-zero status.
-    case commandFailed(String)
+    case commandFailed(ClosedLidFailureDetail)
     /// `pmset` ran but the requested state could not be read back.
-    case verificationFailed(String)
+    case verificationFailed(ClosedLidFailureDetail)
     /// The system sleep setting could not be restored.
-    case restoreFailed(String)
+    case restoreFailed(ClosedLidFailureDetail)
+}
+
+/// A failure reason plus, where available, raw diagnostic output from a
+/// command. Reasons authored by Weakup are localized in the view; output from
+/// an external command stays as diagnostic text.
+public enum ClosedLidFailureDetail: Equatable, Sendable {
+    case missingSleepSetting
+    case sleepSettingNotConfirmed
+    case sleepSettingStillDisabled
+    case ruleNotVerified
+    case ruleNotRemoved
+    case operationNoLongerPending
+    case recoveryMarkerNotRemoved
+    case recoveryMarkerNotCreated(String)
+    case lockUnavailable
+    case helperRejectedRequest
+    case commandOutput(String)
+    case launchFailed(String)
+    case exitStatus(Int32)
 }
 
 /// Manages the "keep awake with the lid closed" setting.
@@ -186,9 +208,10 @@ public final class ClosedLidSleepManager: ObservableObject {
 
     /// Whether the user enabled "keep awake with the lid closed".
     @Published public private(set) var isEnabled: Bool
-    /// Whether the managed rule is present and both sudo listings passed preflight.
+    /// Whether both sudo listings passed preflight.
     @Published public private(set) var isAuthorized = false
-    /// Whether a managed per-user rule is present, even if sudo cannot use it.
+    /// Whether Weakup installed a rule or can currently use one. This does not
+    /// rely on unprivileged access to `/etc/sudoers.d`.
     @Published public private(set) var hasManagedAuthorization = false
     /// Whether normal sleep still needs to be confirmed or restored.
     @Published public private(set) var hasPendingRestore = false
@@ -210,7 +233,6 @@ public final class ClosedLidSleepManager: ObservableObject {
     private let executor: ShellCommandExecuting
     private let defaults: UserDefaults
     private let recoveryJournal: URL?
-    private let managedAuthorizationExists: () -> Bool
     private var needsStartupRecovery: Bool
     private var operationTail: Task<Void, Never>?
     private var operationCount = 0
@@ -222,34 +244,30 @@ public final class ClosedLidSleepManager: ObservableObject {
 
     private static let sudoPath = "/usr/bin/sudo"
     private static let pmsetPath = "/usr/bin/pmset"
-    private static var sudoersPath: String { "/etc/sudoers.d/weakup-disablesleep-\(getuid())" }
+    nonisolated private static var sudoersPath: String { "/etc/sudoers.d/weakup-disablesleep-\(getuid())" }
+    nonisolated private static let sudoersDirectory = "/etc/sudoers.d"
 
     /// Creates a manager.
     ///
     /// - Parameters:
     ///   - executor: Command runner. Tests can pass a fake implementation.
     ///   - defaults: The defaults store used for the preference and crash marker.
-    public convenience init(executor: ShellCommandExecuting = ProcessShellCommandExecutor(), defaults: UserDefaults? = nil) {
-        let recoveryJournal = defaults == nil
-            ? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(
-                "Library/Application Support/Weakup/closed-lid-recovery", isDirectory: false
-            )
-            : nil
-        self.init(executor: executor, defaults: defaults ?? UserDefaultsStore.shared, recoveryJournal: recoveryJournal) {
-            FileManager.default.fileExists(atPath: Self.sudoersPath)
-        }
+    public convenience init(
+        executor: ShellCommandExecuting = ProcessShellCommandExecutor(),
+        defaults: UserDefaults? = nil
+    ) {
+        let recoveryJournal = defaults == nil ? ClosedLidPrivilegedHelper.recoveryJournal(forUser: getuid()) : nil
+        self.init(executor: executor, defaults: defaults ?? UserDefaultsStore.shared, recoveryJournal: recoveryJournal)
     }
 
     init(
         executor: ShellCommandExecuting,
         defaults: UserDefaults,
-        recoveryJournal: URL? = nil,
-        managedAuthorizationExists: @escaping () -> Bool
+        recoveryJournal: URL? = nil
     ) {
         self.executor = executor
         self.defaults = defaults
         self.recoveryJournal = recoveryJournal
-        self.managedAuthorizationExists = managedAuthorizationExists
         self.isEnabled = defaults.bool(forKey: UserDefaultsKeys.closedLidSleepEnabled)
         let pending = defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
             || (recoveryJournal.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
@@ -278,23 +296,34 @@ public final class ClosedLidSleepManager: ObservableObject {
     }
 
     private func checkAuthorization() async {
-        hasManagedAuthorization = managedAuthorizationExists()
-        guard hasManagedAuthorization else {
-            isAuthorized = false
-            return
-        }
         // Listing is a preflight, not proof of NOPASSWD. Actual writes also
         // ignore credential caches and handle authorization failure explicitly.
-        for value in ["0", "1"] {
+        for operation in ClosedLidPrivilegedHelper.Operation.allCases {
             let result = try? await run(Self.sudoPath, arguments: [
-                "-n", "-k", "-l", "-u", "root", Self.pmsetPath, "-a", "disablesleep", value
-            ])
+                "-n", "-k", "-l", "-u", "root"
+            ] + Self.helperArguments(for: operation))
             guard result?.exitCode == 0 else {
                 isAuthorized = false
+                hasManagedAuthorization = defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
                 return
             }
         }
         isAuthorized = true
+        hasManagedAuthorization = true
+    }
+
+    nonisolated static func helperArguments(
+        for operation: ClosedLidPrivilegedHelper.Operation,
+        userID: uid_t = getuid()
+    )
+        -> [String]
+    {
+        [
+            ClosedLidPrivilegedHelper.executablePath,
+            ClosedLidPrivilegedHelper.commandMarker,
+            operation.rawValue,
+            String(userID)
+        ]
     }
 
     /// Enables or disables the setting.
@@ -312,14 +341,14 @@ public final class ClosedLidSleepManager: ObservableObject {
                 requestSynchronization()
             } else {
                 Task { @MainActor [weak self] in
-                    guard let self, self.isEnabled else { return }
-                    let granted = await self.authorize()
-                    guard self.isEnabled else { return }
+                    guard let self, isEnabled else { return }
+                    let granted = await authorize()
+                    guard isEnabled else { return }
                     if granted {
-                        self.requestSynchronization()
+                        requestSynchronization()
                     } else {
-                        self.isEnabled = false
-                        self.defaults.set(false, forKey: UserDefaultsKeys.closedLidSleepEnabled)
+                        isEnabled = false
+                        defaults.set(false, forKey: UserDefaultsKeys.closedLidSleepEnabled)
                     }
                 }
             }
@@ -368,7 +397,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         guard !isTerminating, !isRemovingAuthorization else { return false }
         do {
             let result = try await runAsAdministrator(
-                installAuthorizationScript(),
+                Self.installAuthorizationScript(),
                 prompt: L10n.shared.closedLidAuthorizationPrompt
             )
             guard result.exitCode == 0 else {
@@ -378,8 +407,9 @@ public final class ClosedLidSleepManager: ObservableObject {
                 await checkAuthorization()
                 return false
             }
+            defaults.set(true, forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
         } catch {
-            lastError = .authorizationFailed(error.localizedDescription)
+            lastError = .authorizationFailed(.launchFailed(error.localizedDescription))
             await checkAuthorization()
             return false
         }
@@ -390,7 +420,7 @@ public final class ClosedLidSleepManager: ObservableObject {
             requestSynchronization()
             return true
         }
-        lastError = .authorizationFailed("The administrator rule was installed but could not be verified.")
+        lastError = .authorizationFailed(.ruleNotVerified)
         return false
     }
 
@@ -408,15 +438,14 @@ public final class ClosedLidSleepManager: ObservableObject {
 
     private func revokeAuthorization() async {
         // Never remove the grant while the system flag may still be raised by us.
-        guard await restoreOwnedSleepFlag() else { return }
-        guard !isTerminating else { return }
+        guard await restoreOwnedSleepFlag(), !isTerminating else { return }
 
         isAuthorizing = true
         defer { isAuthorizing = false }
 
         do {
             let result = try await runAsAdministrator(
-                removeAuthorizationScript(),
+                Self.removeAuthorizationScript(),
                 prompt: L10n.shared.closedLidRemoveAuthorizationPrompt
             )
             guard result.exitCode == 0 else {
@@ -426,13 +455,14 @@ public final class ClosedLidSleepManager: ObservableObject {
                 return
             }
         } catch {
-            lastError = .authorizationFailed(error.localizedDescription)
+            lastError = .authorizationFailed(.launchFailed(error.localizedDescription))
             return
         }
 
+        defaults.set(false, forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
         await checkAuthorization()
         if hasManagedAuthorization {
-            lastError = .authorizationFailed("The administrator rule could not be removed.")
+            lastError = .authorizationFailed(.ruleNotRemoved)
         } else {
             lastError = nil
         }
@@ -490,7 +520,9 @@ public final class ClosedLidSleepManager: ObservableObject {
     @discardableResult
     private func enqueue<T: Sendable>(
         _ operation: @escaping @MainActor (ClosedLidSleepManager) async -> T
-    ) -> Task<T, Never> {
+    )
+        -> Task<T, Never>
+    {
         let previous = operationTail
         operationCount += 1
         let task = Task { @MainActor in
@@ -537,7 +569,7 @@ public final class ClosedLidSleepManager: ObservableObject {
                 isApplied = false
                 return
             }
-            if !(await restoreOwnedSleepFlag()) { needsStartupRecovery = true }
+            if await !restoreOwnedSleepFlag() { needsStartupRecovery = true }
         }
     }
 
@@ -547,14 +579,15 @@ public final class ClosedLidSleepManager: ObservableObject {
         isApplying = true
         defer { isApplying = false }
 
-        guard let currentlyDisabled = await readSleepDisabled() else {
-            lastError = .commandFailed("pmset -g did not report a sleep setting.")
+        let currentState = await readSleepDisabled()
+        guard currentState != .unknown else {
+            lastError = .commandFailed(.missingSleepSetting)
             isApplied = false
             return
         }
 
         guard wantsStrongSleep else { return }
-        if currentlyDisabled {
+        if currentState == .enabled {
             // The flag is already up (possibly set by another tool). Do not
             // claim ownership, so stopping never turns somebody else's flag off.
             isApplied = true
@@ -566,19 +599,19 @@ public final class ClosedLidSleepManager: ObservableObject {
         // a command requires a password. Confirm the recovery direction while
         // the observed value is already 0, before risking the enable write.
         do {
-            let result = try await runSudoPmset(disabled: false)
+            let result = try await runPrivilegedHelper(.restore)
             guard result.exitCode == 0 else {
                 if Self.looksLikeAuthorizationFailure(result) {
                     isAuthorized = false
                     lastError = .notAuthorized
                 } else {
-                    lastError = .restoreFailed(Self.detail(from: result))
+                    lastError = .restoreFailed(Self.helperDetail(from: result))
                 }
                 isApplied = false
                 return
             }
         } catch {
-            lastError = .restoreFailed(error.localizedDescription)
+            lastError = .restoreFailed(.launchFailed(error.localizedDescription))
             isApplied = false
             return
         }
@@ -589,30 +622,30 @@ public final class ClosedLidSleepManager: ObservableObject {
         do {
             try recordPendingRestore()
         } catch {
-            lastError = .commandFailed(error.localizedDescription)
+            lastError = .commandFailed(.recoveryMarkerNotCreated(error.localizedDescription))
             isApplied = false
             return
         }
 
         let failure: ClosedLidSleepError
         do {
-            let result = try await runSudoPmset(disabled: true)
+            let result = try await runPrivilegedHelper(.apply)
             if result.exitCode == 0 {
-                if await readSleepDisabled() == true {
+                if await readSleepDisabled() == .enabled {
                     isApplied = true
                     lastError = nil
                     Logger.info("Closed-lid sleep prevention enabled", category: .power)
                     return
                 }
-                failure = .verificationFailed("SleepDisabled could not be confirmed after changing it.")
+                failure = .verificationFailed(.sleepSettingNotConfirmed)
             } else if Self.looksLikeAuthorizationFailure(result) {
                 isAuthorized = false
                 failure = .notAuthorized
             } else {
-                failure = .commandFailed(Self.detail(from: result))
+                failure = .commandFailed(Self.helperDetail(from: result))
             }
         } catch {
-            failure = .commandFailed(error.localizedDescription)
+            failure = .commandFailed(.launchFailed(error.localizedDescription))
         }
         // A nonzero exit or inconclusive read-back is not proof of no side
         // effect. Restore under the same transaction and keep a failed recovery
@@ -637,23 +670,21 @@ public final class ClosedLidSleepManager: ObservableObject {
             return true
         }
 
-        // If sleep is already confirmed normal, no privileged write is needed.
-        if await readSleepDisabled() == false {
-            return finishRestore()
-        }
-
+        // Always acquire the helper lock before deciding the flag is already
+        // normal. Reading it without the lock could clear the journal while a
+        // surviving enable command is still about to write the flag.
         let result: ShellCommandResult
         do {
             if interactive {
                 result = try await runAsAdministrator(
-                    "set -e\n/usr/bin/pmset -a disablesleep 0",
+                    Self.interactiveRestoreScript(),
                     prompt: L10n.shared.closedLidRetryRestore
                 )
             } else {
-                result = try await runSudoPmset(disabled: false)
+                result = try await runPrivilegedHelper(.restore)
             }
         } catch {
-            lastError = .restoreFailed(error.localizedDescription)
+            lastError = .restoreFailed(.launchFailed(error.localizedDescription))
             return false
         }
 
@@ -661,16 +692,12 @@ public final class ClosedLidSleepManager: ObservableObject {
             let wasAuthorized = isAuthorized
             if Self.looksLikeAuthorizationFailure(result) {
                 isAuthorized = false
-                hasManagedAuthorization = managedAuthorizationExists()
+                hasManagedAuthorization = defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
             }
-            lastError = .restoreFailed(Self.detail(from: result))
+            lastError = .restoreFailed(Self.helperDetail(from: result))
             if wasAuthorized {
                 Logger.warning("Failed to restore SleepDisabled", category: .power)
             }
-            return false
-        }
-        guard await readSleepDisabled() == false else {
-            lastError = .restoreFailed("SleepDisabled is still set after restoring normal sleep.")
             return false
         }
 
@@ -698,12 +725,11 @@ public final class ClosedLidSleepManager: ObservableObject {
     }
 
     private func finishRestore() -> Bool {
-        do {
-            if let recoveryJournal, FileManager.default.fileExists(atPath: recoveryJournal.path) {
-                try FileManager.default.removeItem(at: recoveryJournal)
-            }
-        } catch {
-            lastError = .restoreFailed(error.localizedDescription)
+        // The helper removes the on-disk journal while it still holds the
+        // transaction lock. Removing a newly arrived request here would race
+        // with another helper, so only verify that it is gone.
+        if let recoveryJournal, FileManager.default.fileExists(atPath: recoveryJournal.path) {
+            lastError = .restoreFailed(.recoveryMarkerNotRemoved)
             return false
         }
         defaults.set(false, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
@@ -718,7 +744,7 @@ public final class ClosedLidSleepManager: ObservableObject {
     // MARK: Commands
 
     private func run(_ executable: String, arguments: [String]) async throws -> ShellCommandResult {
-        let executor = self.executor
+        let executor = executor
         return try await Task.detached(priority: .userInitiated) {
             try executor.run(executablePath: executable, arguments: arguments)
         }.value
@@ -727,47 +753,50 @@ public final class ClosedLidSleepManager: ObservableObject {
     private func runAsAdministrator(_ script: String, prompt: String) async throws -> ShellCommandResult {
         isShowingAdministratorPrompt = true
         defer { isShowingAdministratorPrompt = false }
-        let executor = self.executor
+        let executor = executor
         return try await Task.detached(priority: .userInitiated) {
             try executor.runAsAdministrator(shellScript: script, prompt: prompt)
         }.value
     }
 
-    private func runSudoPmset(disabled: Bool) async throws -> ShellCommandResult {
-        try await run(Self.sudoPath, arguments: [
-            "-n", "-k", "-u", "root", Self.pmsetPath, "-a", "disablesleep", disabled ? "1" : "0"
-        ])
+    private func runPrivilegedHelper(
+        _ operation: ClosedLidPrivilegedHelper
+            .Operation
+    ) async throws
+        -> ShellCommandResult
+    {
+        try await run(Self.sudoPath, arguments: ["-n", "-k", "-u", "root"] + Self.helperArguments(for: operation))
     }
 
-    private func readSleepDisabled() async -> Bool? {
+    private func readSleepDisabled() async -> SleepDisabledState {
         guard let result = try? await run(Self.pmsetPath, arguments: ["-g"]), result.exitCode == 0 else {
-            return nil
+            return .unknown
         }
         return Self.parseSleepDisabled(result.stdout)
     }
 
-    nonisolated static func parseSleepDisabled(_ output: String) -> Bool? {
-        var value: Bool?
+    nonisolated static func parseSleepDisabled(_ output: String) -> SleepDisabledState {
+        var value: SleepDisabledState?
         for rawLine in output.split(separator: "\n") {
             let fields = rawLine.split(whereSeparator: \.isWhitespace)
             guard fields.first == "SleepDisabled" else { continue }
-            guard value == nil, fields.count == 2 else { return nil }
+            guard value == nil, fields.count == 2 else { return .unknown }
             switch fields[1] {
-            case "1": value = true
-            case "0": value = false
-            default: return nil
+            case "1": value = .enabled
+            case "0": value = .disabled
+            default: return .unknown
             }
         }
         if let value { return value }
         // pmset omits SleepDisabled on a fresh system; accept only recognizable
         // output with the live settings header and a numeric sleep timer.
         let lines = output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let header = lines.firstIndex(of: "Currently in use:") else { return nil }
+        guard let header = lines.firstIndex(of: "Currently in use:") else { return .unknown }
         let hasLiveSettings = lines.dropFirst(header + 1).contains { line in
             let fields = line.split(whereSeparator: \.isWhitespace)
             return fields.count >= 2 && fields[0] == "sleep" && Int(fields[1]) != nil
         }
-        return hasLiveSettings ? false : nil
+        return hasLiveSettings ? .disabled : .unknown
     }
 
     // MARK: Scripts
@@ -775,57 +804,221 @@ public final class ClosedLidSleepManager: ObservableObject {
     /// The exact sudoers rule installed by Weakup. Exposed internally for tests.
     nonisolated static func sudoersRule(userID: uid_t) -> String {
         """
-        # Managed by Weakup. Permits only the two exact pmset commands below.
-        #\(userID) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1
+        # Managed by Weakup. Permits only the two exact helper commands below.
+        #\(userID) ALL=(root) NOPASSWD: \(helperCommand(operation: .apply, userID: userID)), \(helperCommand(operation: .restore, userID: userID))
 
         """
     }
 
-    private func installAuthorizationScript() -> String {
-        let encodedRule = Data(Self.sudoersRule(userID: getuid()).utf8).base64EncodedString()
+    nonisolated private static func helperCommand(
+        operation: ClosedLidPrivilegedHelper.Operation,
+        userID: uid_t
+    )
+        -> String
+    {
+        helperArguments(for: operation, userID: userID).joined(separator: " ")
+    }
+
+    nonisolated static var defaultHelperSourcePath: String {
+        Bundle.main.executableURL?.resolvingSymlinksInPath().path ?? CommandLine.arguments[0]
+    }
+
+    nonisolated private static func encodeSourcePath(_ path: String) -> String {
+        Data(path.utf8).base64EncodedString()
+    }
+
+    nonisolated private static func shellLiteral(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// Builds the root authorization script. The owner and validation
+    /// parameters are internal test seams; production calls use the system
+    /// `root:wheel` account and the real full `visudo` check.
+    nonisolated static func installAuthorizationScript(
+        userID: uid_t = getuid(),
+        helperSourcePath: String = defaultHelperSourcePath,
+        sudoersPath: String = sudoersPath,
+        sudoersDirectory: String = sudoersDirectory,
+        helperPath: String = ClosedLidPrivilegedHelper.executablePath,
+        helperOwner: String = "root:wheel",
+        validateFullConfig: String = "/usr/sbin/visudo -c >/dev/null"
+    )
+        -> String
+    {
+        let encodedRule = Data(Self.sudoersRule(userID: userID).utf8).base64EncodedString()
+        let encodedSource = encodeSourcePath(helperSourcePath)
+        let helperDirectory = URL(fileURLWithPath: helperPath).deletingLastPathComponent().path
         return """
         set -e
         umask 077
-        DEST='\(Self.sudoersPath)'
-        RULE_FILE="$(/usr/bin/mktemp /etc/sudoers.d/.weakup-sudoers.XXXXXX)"
-        trap '/bin/rm -f "$RULE_FILE"' EXIT
+        DEST=\(shellLiteral(sudoersPath))
+        SUDOERS_DIR=\(shellLiteral(sudoersDirectory))
+        HELPER=\(shellLiteral(helperPath))
+        HELPER_DIR=\(shellLiteral(helperDirectory))
+        OWNER=\(shellLiteral(helperOwner))
+        HELPER_SOURCE="$(/usr/bin/printf '%s' '\(encodedSource)' | /usr/bin/base64 -D)"
+        [ -f "$HELPER_SOURCE" ] || exit 1
+        if [ -L "$HELPER_DIR" ]; then exit 1; fi
+        if [ ! -d "$HELPER_DIR" ]; then
+            /bin/mkdir -m 0755 "$HELPER_DIR"
+            /usr/sbin/chown "$OWNER" "$HELPER_DIR"
+        fi
+        RULE_FILE="$(/usr/bin/mktemp "$SUDOERS_DIR/.weakup-sudoers.XXXXXX")"
+        HELPER_FILE="$(/usr/bin/mktemp "$HELPER_DIR/.weakup-helper.XXXXXX")"
+        RULE_BACKUP=''
+        HELPER_BACKUP=''
+        INSTALLED_RULE=0
+        INSTALLED_HELPER=0
+        SUCCESS=0
+        rollback() {
+            if [ "$INSTALLED_RULE" -eq 1 ]; then
+                if [ -n "$RULE_BACKUP" ]; then
+                    /bin/mv -f "$RULE_BACKUP" "$DEST" && RULE_BACKUP=''
+                else
+                    /bin/rm -f "$DEST"
+                fi
+                INSTALLED_RULE=0
+            fi
+            if [ "$INSTALLED_HELPER" -eq 1 ]; then
+                if [ -n "$HELPER_BACKUP" ]; then
+                    /bin/mv -f "$HELPER_BACKUP" "$HELPER" && HELPER_BACKUP=''
+                else
+                    /bin/rm -f "$HELPER"
+                fi
+                INSTALLED_HELPER=0
+            fi
+        }
+        cleanup() {
+            set +e
+            if [ "$SUCCESS" -ne 1 ]; then rollback; fi
+            for FILE in "$RULE_FILE" "$HELPER_FILE" "$RULE_BACKUP" "$HELPER_BACKUP"; do
+                if [ -n "$FILE" ]; then /bin/rm -f "$FILE"; fi
+            done
+        }
+        trap cleanup EXIT
         /usr/bin/printf '%s' '\(encodedRule)' | /usr/bin/base64 -D > "$RULE_FILE"
         /usr/sbin/visudo -c -f "$RULE_FILE" >/dev/null
-        /usr/sbin/visudo -c >/dev/null
-        /usr/sbin/chown root:wheel "$RULE_FILE"
+        /usr/sbin/chown "$OWNER" "$RULE_FILE"
         /bin/chmod 0440 "$RULE_FILE"
+        /bin/cp "$HELPER_SOURCE" "$HELPER_FILE"
+        /usr/sbin/chown "$OWNER" "$HELPER_FILE"
+        /bin/chmod 0755 "$HELPER_FILE"
         if [ -L "$DEST" ]; then exit 1; fi
         if [ -e "$DEST" ]; then
-            [ -f "$DEST" ] && /usr/bin/cmp -s "$RULE_FILE" "$DEST" || exit 1
-        else
-            /bin/ln -h "$RULE_FILE" "$DEST"
-            if ! /usr/sbin/visudo -c >/dev/null; then
-                /bin/rm -f "$DEST"
-                exit 1
-            fi
+            [ -f "$DEST" ] || exit 1
+            FIRST_LINE=''
+            IFS= read -r FIRST_LINE < "$DEST" || true
+            case "$FIRST_LINE" in "# Managed by Weakup."*) ;; *) exit 1 ;; esac
+            /usr/bin/grep -Eq '^#\(userID)[[:space:]]+ALL=\\(root\\)[[:space:]]+NOPASSWD:' "$DEST" || exit 1
+            RULE_BACKUP="$(/usr/bin/mktemp "$SUDOERS_DIR/.weakup-backup.XXXXXX")"
+            /bin/cp -p "$DEST" "$RULE_BACKUP"
         fi
+        if [ -L "$HELPER" ]; then exit 1; fi
+        if [ -e "$HELPER" ]; then
+            [ -f "$HELPER" ] || exit 1
+            HELPER_BACKUP="$(/usr/bin/mktemp "$HELPER_DIR/.weakup-backup.XXXXXX")"
+            /bin/cp -p "$HELPER" "$HELPER_BACKUP"
+        fi
+        /bin/mv -f "$HELPER_FILE" "$HELPER"
+        INSTALLED_HELPER=1
+        /bin/mv -f "$RULE_FILE" "$DEST"
+        INSTALLED_RULE=1
+        if ! \(validateFullConfig); then exit 1; fi
+        SUCCESS=1
         """
     }
 
-    private func removeAuthorizationScript() -> String {
-        let encodedRule = Data(Self.sudoersRule(userID: getuid()).utf8).base64EncodedString()
+    nonisolated static func removeAuthorizationScript(
+        userID: uid_t = getuid(),
+        sudoersPath: String = sudoersPath,
+        helperPath: String = ClosedLidPrivilegedHelper.executablePath
+    )
+        -> String
+    {
+        """
+        set -e
+        DEST=\(shellLiteral(sudoersPath))
+        HELPER=\(shellLiteral(helperPath))
+        if [ -L "$DEST" ]; then exit 1; fi
+        if [ -e "$DEST" ]; then
+            [ -f "$DEST" ] || exit 1
+            FIRST_LINE=''
+            IFS= read -r FIRST_LINE < "$DEST" || true
+            case "$FIRST_LINE" in "# Managed by Weakup."*) ;; *) exit 1 ;; esac
+            /usr/bin/grep -Eq '^#\(userID)[[:space:]]+ALL=\\(root\\)[[:space:]]+NOPASSWD:' "$DEST" || exit 1
+        fi
+        if [ -L "$HELPER" ]; then exit 1; fi
+        if [ -e "$HELPER" ] && [ ! -f "$HELPER" ]; then exit 1; fi
+        if [ -e "$DEST" ]; then /bin/rm -f "$DEST"; fi
+        if [ -e "$HELPER" ]; then /bin/rm -f "$HELPER"; fi
+        """
+    }
+
+    /// Builds the one-time administrator recovery script. It refreshes the
+    /// helper so recovery still works after the sudoers grant was removed.
+    nonisolated static func interactiveRestoreScript(
+        userID: uid_t = getuid(),
+        helperSourcePath: String = defaultHelperSourcePath,
+        helperPath: String = ClosedLidPrivilegedHelper.executablePath,
+        helperOwner: String = "root:wheel"
+    )
+        -> String
+    {
+        let encodedSource = encodeSourcePath(helperSourcePath)
+        let helperDirectory = URL(fileURLWithPath: helperPath).deletingLastPathComponent().path
         return """
         set -e
-        DEST='\(Self.sudoersPath)'
-        if [ -L "$DEST" ]; then exit 1; fi
-        if [ ! -e "$DEST" ]; then exit 0; fi
-        [ -f "$DEST" ] || exit 1
-        /usr/bin/printf '%s' '\(encodedRule)' | /usr/bin/base64 -D | /usr/bin/cmp -s - "$DEST"
-        /bin/rm -f "$DEST"
+        umask 077
+        HELPER=\(shellLiteral(helperPath))
+        HELPER_DIR=\(shellLiteral(helperDirectory))
+        OWNER=\(shellLiteral(helperOwner))
+        HELPER_SOURCE="$(/usr/bin/printf '%s' '\(encodedSource)' | /usr/bin/base64 -D)"
+        [ -f "$HELPER_SOURCE" ] || exit 1
+        if [ -L "$HELPER_DIR" ]; then exit 1; fi
+        if [ ! -d "$HELPER_DIR" ]; then
+            /bin/mkdir -m 0755 "$HELPER_DIR"
+            /usr/sbin/chown "$OWNER" "$HELPER_DIR"
+        fi
+        if [ -L "$HELPER" ]; then exit 1; fi
+        if [ -e "$HELPER" ] && [ ! -f "$HELPER" ]; then exit 1; fi
+        HELPER_FILE="$(/usr/bin/mktemp "$HELPER_DIR/.weakup-helper.XXXXXX")"
+        trap '/bin/rm -f "$HELPER_FILE"' EXIT
+        /bin/cp "$HELPER_SOURCE" "$HELPER_FILE"
+        /usr/sbin/chown "$OWNER" "$HELPER_FILE"
+        /bin/chmod 0755 "$HELPER_FILE"
+        /bin/mv -f "$HELPER_FILE" "$HELPER"
+        "$HELPER" \(shellLiteral(ClosedLidPrivilegedHelper.commandMarker)) restore \(userID)
         """
     }
 
     // MARK: Helpers
 
-    private static func detail(from result: ShellCommandResult) -> String {
-        let text = result.errorOrOutput
-        let clipped = text.count > 240 ? String(text.prefix(240)) + "…" : text
-        return clipped.isEmpty ? "exit code \(result.exitCode)" : clipped
+    private static func detail(from result: ShellCommandResult) -> ClosedLidFailureDetail {
+        let text = clipped(result.errorOrOutput)
+        return text.isEmpty ? .exitStatus(result.exitCode) : .commandOutput(text)
+    }
+
+    private static func helperDetail(from result: ShellCommandResult) -> ClosedLidFailureDetail {
+        switch result.exitCode {
+        case ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue:
+            .operationNoLongerPending
+        case ClosedLidPrivilegedHelper.ExitCode.sleepStateUnreadable.rawValue:
+            .missingSleepSetting
+        case ClosedLidPrivilegedHelper.ExitCode.restoreNotConfirmed.rawValue:
+            .sleepSettingStillDisabled
+        case ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue:
+            .recoveryMarkerNotRemoved
+        case ClosedLidPrivilegedHelper.ExitCode.lockUnavailable.rawValue:
+            .lockUnavailable
+        case ClosedLidPrivilegedHelper.ExitCode.invalidInvocation.rawValue:
+            .helperRejectedRequest
+        default:
+            detail(from: result)
+        }
+    }
+
+    private static func clipped(_ text: String) -> String {
+        text.count > 240 ? String(text.prefix(240)) + "…" : text
     }
 
     private static func looksLikeUserCancellation(_ result: ShellCommandResult) -> Bool {

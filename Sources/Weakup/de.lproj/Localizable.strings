@@ -175,3 +175,15 @@
 "closed_lid_remove_authorization" = "Autorisierung entfernen";
 "closed_lid_remove_authorization_confirm" = "Administratorautorisierung für die Ruhezustandsverhinderung bei geschlossenem Deckel entfernen? Die passwortfreie pmset-Berechtigung wird gelöscht.";
 "closed_lid_applying" = "Ruhezustandseinstellung wird angewendet…";
+"closed_lid_detail_missing_sleep_setting" = "pmset hat keine lesbare Ruhezustandseinstellung gemeldet.";
+"closed_lid_detail_sleep_not_confirmed" = "macOS hat nicht bestätigt, dass die Ruhezustandseinstellung wirksam wurde.";
+"closed_lid_detail_sleep_still_disabled" = "Der Systemruhezustand ist auch nach dem Wiederherstellungsversuch noch deaktiviert.";
+"closed_lid_detail_rule_not_verified" = "Helfer und Administratorregel wurden installiert, aber die Berechtigungsprüfung war nicht erfolgreich.";
+"closed_lid_detail_rule_not_removed" = "Die Berechtigungsprüfung gelingt auch nach dem Entfernen noch. Vielleicht erlaubt eine andere Richtlinie den Helfer.";
+"closed_lid_detail_no_pending_request" = "Der Deckelvorgang wurde abgebrochen, weil seine Wiederherstellungsanfrage nicht mehr aussteht.";
+"closed_lid_detail_marker_not_removed" = "Der normale Ruhezustand wurde wiederhergestellt, aber Weakup konnte seine Wiederherstellungsmarke nicht entfernen. Versuche die Wiederherstellung erneut.";
+"closed_lid_detail_marker_not_created" = "Weakup konnte seine Wiederherstellungsmarke nicht erstellen: %@";
+"closed_lid_detail_lock_unavailable" = "Weakup konnte die Sperre für die Koordination von Ruhezustandsänderungen nicht erhalten. Versuche es erneut.";
+"closed_lid_detail_helper_rejected" = "Der Deckelhelfer konnte die Anfrage nicht abschließen.";
+"closed_lid_detail_launch_failed" = "Weakup konnte den Befehl nicht starten: %@";
+"closed_lid_detail_exit_status" = "Der Befehl wurde mit Status %d beendet.";

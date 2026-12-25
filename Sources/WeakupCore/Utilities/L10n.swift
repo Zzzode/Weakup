@@ -747,4 +747,37 @@ extension L10n {
     public func closedLidRestoreFailed(detail: String) -> String {
         String(format: string(forKey: "closed_lid_restore_failed"), detail)
     }
+
+    /// Resolves the app-authored part of a closed-lid error for display. Raw
+    /// output from an external command is passed through as diagnostic detail.
+    public func closedLidFailureDetail(_ detail: ClosedLidFailureDetail) -> String {
+        switch detail {
+        case .missingSleepSetting:
+            string(forKey: "closed_lid_detail_missing_sleep_setting")
+        case .sleepSettingNotConfirmed:
+            string(forKey: "closed_lid_detail_sleep_not_confirmed")
+        case .sleepSettingStillDisabled:
+            string(forKey: "closed_lid_detail_sleep_still_disabled")
+        case .ruleNotVerified:
+            string(forKey: "closed_lid_detail_rule_not_verified")
+        case .ruleNotRemoved:
+            string(forKey: "closed_lid_detail_rule_not_removed")
+        case .operationNoLongerPending:
+            string(forKey: "closed_lid_detail_no_pending_request")
+        case .recoveryMarkerNotRemoved:
+            string(forKey: "closed_lid_detail_marker_not_removed")
+        case let .recoveryMarkerNotCreated(message):
+            String(format: string(forKey: "closed_lid_detail_marker_not_created"), message)
+        case .lockUnavailable:
+            string(forKey: "closed_lid_detail_lock_unavailable")
+        case .helperRejectedRequest:
+            string(forKey: "closed_lid_detail_helper_rejected")
+        case let .commandOutput(output):
+            output
+        case let .launchFailed(message):
+            String(format: string(forKey: "closed_lid_detail_launch_failed"), message)
+        case let .exitStatus(code):
+            String(format: string(forKey: "closed_lid_detail_exit_status"), code)
+        }
+    }
 }

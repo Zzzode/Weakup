@@ -175,3 +175,15 @@
 "closed_lid_remove_authorization" = "移除授權";
 "closed_lid_remove_authorization_confirm" = "要移除「闔蓋防睡眠」的管理員授權嗎？免密碼的 pmset 權限將被刪除。";
 "closed_lid_applying" = "正在套用睡眠設定…";
+"closed_lid_detail_missing_sleep_setting" = "pmset 未回報可讀取的睡眠設定。";
+"closed_lid_detail_sleep_not_confirmed" = "macOS 未確認睡眠設定已生效。";
+"closed_lid_detail_sleep_still_disabled" = "嘗試還原後，系統睡眠仍處於停用狀態。";
+"closed_lid_detail_rule_not_verified" = "輔助工具與管理員規則已安裝，但權限檢查未通過。";
+"closed_lid_detail_rule_not_removed" = "移除後權限檢查仍然通過。可能有其他策略允許執行此輔助工具。";
+"closed_lid_detail_no_pending_request" = "此闔蓋操作已取消，因為對應的還原要求已不再等待處理。";
+"closed_lid_detail_marker_not_removed" = "已還原正常睡眠，但 Weakup 無法移除還原標記。請再次嘗試還原。";
+"closed_lid_detail_marker_not_created" = "Weakup 無法建立還原標記：%@";
+"closed_lid_detail_lock_unavailable" = "Weakup 無法取得用於協調睡眠變更的鎖定。請重試。";
+"closed_lid_detail_helper_rejected" = "闔蓋輔助工具無法完成要求。";
+"closed_lid_detail_launch_failed" = "Weakup 無法啟動指令：%@";
+"closed_lid_detail_exit_status" = "指令結束狀態為 %d。";

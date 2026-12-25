@@ -175,3 +175,15 @@
 "closed_lid_remove_authorization" = "승인 제거";
 "closed_lid_remove_authorization_confirm" = "덮개 닫힘 잠자기 방지용 관리자 승인을 제거할까요? 비밀번호 없는 pmset 권한이 삭제됩니다.";
 "closed_lid_applying" = "잠자기 설정을 적용하는 중…";
+"closed_lid_detail_missing_sleep_setting" = "pmset이 읽을 수 있는 잠자기 설정을 보고하지 않았습니다.";
+"closed_lid_detail_sleep_not_confirmed" = "macOS가 잠자기 설정이 적용되었음을 확인하지 못했습니다.";
+"closed_lid_detail_sleep_still_disabled" = "복원을 시도한 후에도 시스템 잠자기가 여전히 비활성화되어 있습니다.";
+"closed_lid_detail_rule_not_verified" = "도우미와 관리자 규칙은 설치되었지만 권한 확인에 실패했습니다.";
+"closed_lid_detail_rule_not_removed" = "제거 후에도 권한 확인이 계속 성공합니다. 다른 정책이 도우미 실행을 허용했을 수 있습니다.";
+"closed_lid_detail_no_pending_request" = "복구 요청이 더 이상 대기 중이 아니어서 덮개 작업을 취소했습니다.";
+"closed_lid_detail_marker_not_removed" = "일반 잠자기는 복원되었지만 Weakup이 복구 표시를 제거하지 못했습니다. 다시 복원해 보세요.";
+"closed_lid_detail_marker_not_created" = "Weakup이 복구 표시를 만들지 못했습니다: %@";
+"closed_lid_detail_lock_unavailable" = "잠자기 변경을 조정하는 잠금을 가져올 수 없습니다. 다시 시도하세요.";
+"closed_lid_detail_helper_rejected" = "덮개 도우미가 요청을 완료하지 못했습니다.";
+"closed_lid_detail_launch_failed" = "Weakup이 명령을 시작하지 못했습니다: %@";
+"closed_lid_detail_exit_status" = "명령이 상태 %d(으)로 종료되었습니다.";

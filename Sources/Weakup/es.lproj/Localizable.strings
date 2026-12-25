@@ -175,3 +175,15 @@
 "closed_lid_remove_authorization" = "Eliminar autorización";
 "closed_lid_remove_authorization_confirm" = "¿Eliminar la autorización de administrador para la prevención de suspensión con la tapa cerrada? Se borrará el permiso de pmset sin contraseña.";
 "closed_lid_applying" = "Aplicando el ajuste de suspensión…";
+"closed_lid_detail_missing_sleep_setting" = "pmset no informó de un ajuste de suspensión que se pueda leer.";
+"closed_lid_detail_sleep_not_confirmed" = "macOS no confirmó que el ajuste de suspensión surtiera efecto.";
+"closed_lid_detail_sleep_still_disabled" = "La suspensión del sistema sigue desactivada después del intento de restauración.";
+"closed_lid_detail_rule_not_verified" = "El asistente y la regla de administrador se instalaron, pero la comprobación de permisos no se superó.";
+"closed_lid_detail_rule_not_removed" = "La comprobación de permisos sigue superándose tras eliminarla. Es posible que otra política permita usar el asistente.";
+"closed_lid_detail_no_pending_request" = "La operación con la tapa cerrada se canceló porque su solicitud de restauración ya no está pendiente.";
+"closed_lid_detail_marker_not_removed" = "Se restauró la suspensión normal, pero Weakup no pudo quitar su marca de recuperación. Intenta restaurarla de nuevo.";
+"closed_lid_detail_marker_not_created" = "Weakup no pudo crear su marca de recuperación: %@";
+"closed_lid_detail_lock_unavailable" = "Weakup no pudo obtener el bloqueo que coordina los cambios de suspensión. Inténtalo de nuevo.";
+"closed_lid_detail_helper_rejected" = "El asistente de tapa cerrada no pudo completar la solicitud.";
+"closed_lid_detail_launch_failed" = "Weakup no pudo iniciar el comando: %@";
+"closed_lid_detail_exit_status" = "El comando finalizó con el estado %d.";

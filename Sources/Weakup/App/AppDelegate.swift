@@ -233,8 +233,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         viewModelObserver = viewModel.objectWillChange.sink { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.updateStatusIcon()
-                self.handleStateChange()
+                updateStatusIcon()
+                handleStateChange()
             }
         }
     }
@@ -289,11 +289,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 sender.reply(toApplicationShouldTerminate: true)
                 return
             }
-            if self.viewModel.isActive {
-                self.viewModel.stop()
+            if viewModel.isActive {
+                viewModel.stop()
             }
-            await self.closedLidSleepManager.restoreForTermination()
-            if self.didRequestQuitFromMenu, self.closedLidSleepManager.hasPendingRestore {
+            await closedLidSleepManager.restoreForTermination()
+            if didRequestQuitFromMenu, closedLidSleepManager.hasPendingRestore {
                 let alert = NSAlert()
                 alert.alertStyle = .warning
                 alert.messageText = L10n.shared.closedLidQuitRestoreWarning

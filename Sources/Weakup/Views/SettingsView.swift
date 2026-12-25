@@ -326,14 +326,20 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if closedLidManager.hasPendingRestore &&
-                (!closedLidManager.isEnabled || !closedLidManager.isSleepPreventionActive || closedLidManager.lastError != nil) {
+            if
+                closedLidManager.hasPendingRestore,
+                !closedLidManager.isEnabled || !closedLidManager.isSleepPreventionActive || closedLidManager
+                    .lastError != nil
+            {
                 Button(l10n.closedLidRetryRestore) {
                     Task { await closedLidManager.retryRestore() }
                 }
                 .font(.caption2)
                 .buttonStyle(.link)
-                .disabled(closedLidManager.isAuthorizing || closedLidManager.isApplying || closedLidManager.isRemovingAuthorization)
+                .disabled(
+                    closedLidManager.isAuthorizing || closedLidManager.isApplying || closedLidManager
+                        .isRemovingAuthorization
+                )
             }
 
             if closedLidManager.hasManagedAuthorization {
@@ -342,7 +348,10 @@ struct SettingsView: View {
                 }
                 .font(.caption2)
                 .buttonStyle(.link)
-                .disabled(closedLidManager.isAuthorizing || closedLidManager.isApplying || closedLidManager.isRemovingAuthorization)
+                .disabled(
+                    closedLidManager.isAuthorizing || closedLidManager.isApplying || closedLidManager
+                        .isRemovingAuthorization
+                )
             }
         }
     }
@@ -379,17 +388,17 @@ struct SettingsView: View {
     private func closedLidErrorMessage(_ error: ClosedLidSleepError) -> String {
         switch error {
         case .authorizationCancelled:
-            return l10n.closedLidAuthorizationCancelled
+            l10n.closedLidAuthorizationCancelled
         case let .authorizationFailed(detail):
-            return l10n.closedLidAuthorizationFailed(detail: detail)
+            l10n.closedLidAuthorizationFailed(detail: l10n.closedLidFailureDetail(detail))
         case .notAuthorized:
-            return l10n.closedLidNotAuthorizedError
+            l10n.closedLidNotAuthorizedError
         case let .commandFailed(detail):
-            return l10n.closedLidCommandFailed(detail: detail)
+            l10n.closedLidCommandFailed(detail: l10n.closedLidFailureDetail(detail))
         case let .verificationFailed(detail):
-            return l10n.closedLidVerificationFailed(detail: detail)
+            l10n.closedLidVerificationFailed(detail: l10n.closedLidFailureDetail(detail))
         case let .restoreFailed(detail):
-            return l10n.closedLidRestoreFailed(detail: detail)
+            l10n.closedLidRestoreFailed(detail: l10n.closedLidFailureDetail(detail))
         }
     }
 
