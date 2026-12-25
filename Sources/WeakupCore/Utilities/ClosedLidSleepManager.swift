@@ -308,6 +308,17 @@ public final class ClosedLidSleepManager: ObservableObject {
                 return
             }
         }
+        // Listing alone can succeed under listpw policy or when the helper
+        // file has disappeared. Execute a read-only helper probe under the
+        // same non-interactive rules before declaring the grant usable.
+        let probe = try? await run(Self.sudoPath, arguments: [
+            "-n", "-k", "-u", "root"
+        ] + Self.helperArguments(for: .probe))
+        guard probe?.exitCode == 0 else {
+            isAuthorized = false
+            hasManagedAuthorization = true
+            return
+        }
         isAuthorized = true
         hasManagedAuthorization = true
     }
@@ -791,8 +802,8 @@ public final class ClosedLidSleepManager: ObservableObject {
     nonisolated static func sudoersRule(userID: uid_t, helperPath: String? = nil) -> String {
         let resolvedHelperPath = helperPath ?? ClosedLidPrivilegedHelper.helperPath(forUser: userID)
         return """
-        # Managed by Weakup. Permits only the three exact helper commands below.
-        #\(userID) ALL=(root) NOPASSWD: \(helperCommand(operation: .begin, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .acquire, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .release, userID: userID, helperPath: resolvedHelperPath))
+        # Managed by Weakup. Permits only the four exact helper commands below.
+        #\(userID) ALL=(root) NOPASSWD: \(helperCommand(operation: .begin, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .acquire, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .release, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .probe, userID: userID, helperPath: resolvedHelperPath))
 
         """
     }

@@ -47,6 +47,7 @@ public enum ClosedLidPrivilegedHelper {
         case begin
         case acquire
         case release
+        case probe
     }
 
     /// The activity file for one user. `begin` writes `intent`; a successful
@@ -106,13 +107,14 @@ public enum ClosedLidPrivilegedHelper {
         MODE="$1"
         USER_ARG="$2"
         case "$MODE" in
-            acquire|begin|release) ;;
+            acquire|begin|release|probe) ;;
             locked:acquire) MODE=acquire; LOCKED=1 ;;
             locked:begin) MODE=begin; LOCKED=1 ;;
             locked:release) MODE=release; LOCKED=1 ;;
             *) exit 64 ;;
         esac
         if [ "$USER_ARG" != "$EXPECTED_UID" ]; then exit 64; fi
+        if [ "$MODE" = "probe" ]; then exit 0; fi
 
         if [ "$LOCKED" -eq 0 ]; then
             exec /usr/bin/lockf -k "$LOCK_PATH" /bin/sh "$HELPER_PATH" "locked:$MODE" "$USER_ARG"

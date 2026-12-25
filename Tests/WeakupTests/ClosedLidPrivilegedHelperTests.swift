@@ -521,6 +521,20 @@ struct ClosedLidPrivilegedHelperTests {
     }
 
     @Test
+    func `The authorization probe is read-only and still enforces the embedded UID`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        let stateDirectory = harness.journal.deletingLastPathComponent().deletingLastPathComponent()
+
+        #expect(try run(.probe, on: harness) == 0)
+        #expect(!FileManager.default.fileExists(atPath: stateDirectory.path))
+        #expect(try log(harness).isEmpty)
+        #expect(try !state(harness))
+        #expect(try run(.probe, on: harness, argumentUserID: 502)
+            == ClosedLidPrivilegedHelper.ExitCode.invalidInvocation.rawValue)
+    }
+
+    @Test
     func `A symlinked state parent cannot redirect helper state writes or cleanup`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }

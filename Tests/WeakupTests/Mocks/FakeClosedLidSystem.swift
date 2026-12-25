@@ -16,6 +16,7 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
     var installDoesNotGrantAuthorization = false
     var acquireReportsNotOwned = false
     var acquireNotConfirmed = false
+    var probeFails = false
     var failApply = false
     var failRestore = false
     var failRead = false
@@ -75,7 +76,9 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
                         stderr: _authorized ? "" : "sudo: a password is required"
                     )
                 }
-                _helperOperations.append(operation.rawValue)
+                if operation != .probe {
+                    _helperOperations.append(operation.rawValue)
+                }
                 guard _authorized else {
                     return ShellCommandResult(exitCode: 1, stdout: "", stderr: "sudo: a password is required")
                 }
@@ -112,6 +115,7 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
                     )
                 }
                 _authorized = !installDoesNotGrantAuthorization
+                probeFails = false
                 return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
             }
 
@@ -158,6 +162,11 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
                 return ShellCommandResult(exitCode: 1, stdout: "", stderr: "pmset: failed to restore SleepDisabled")
             }
             _sleepDisabled = false
+            return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
+        case .probe:
+            if probeFails {
+                return ShellCommandResult(exitCode: 1, stdout: "", stderr: "sudo: a password is required")
+            }
             return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
         }
     }

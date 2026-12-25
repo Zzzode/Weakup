@@ -72,13 +72,14 @@ struct ClosedLidSleepManagerTests {
     }
 
     @Test
-    func `Sudoers rule permits only the three exact helper commands`() {
+    func `Sudoers rule permits only the four exact helper commands`() {
         let rule = ClosedLidSleepManager.sudoersRule(userID: 501)
         let helper = ClosedLidPrivilegedHelper.helperPath(forUser: 501)
         #expect(rule.contains(
             "#501 ALL=(root) NOPASSWD: \(helper) begin 501, "
                 + "\(helper) acquire 501, "
-                + "\(helper) release 501"
+                + "\(helper) release 501, "
+                + "\(helper) probe 501"
         ))
         let nonCommentLines = rule.split(separator: "\n").filter { !$0.hasPrefix("# ") }
         #expect(nonCommentLines.count == 1)
@@ -611,6 +612,21 @@ struct ClosedLidSleepManagerTests {
     }
 
     @Test
+    func `A failing read-only helper probe does not trust a listing-only grant`() async {
+        let fixture = makeFixture()
+        defer { clean(fixture) }
+        fixture.fake.setInitial(sleepDisabled: false, authorized: true)
+        fixture.fake.probeFails = true
+        await fixture.manager.refreshAuthorization()
+        #expect(!fixture.manager.isAuthorized)
+        #expect(fixture.manager.hasManagedAuthorization)
+
+        #expect(await fixture.manager.authorize())
+        #expect(fixture.fake.adminScripts.count == 1)
+        #expect(fixture.manager.isAuthorized)
+    }
+
+    @Test
     func `A successful listing does not allow applying when the real acquire command requires a password`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
@@ -891,6 +907,9 @@ private final class RelaunchLockedExecutor: ShellCommandExecuting, @unchecked Se
         }
         if arguments.contains("-l") {
             return ShellCommandResult(exitCode: 0, stdout: "allowed", stderr: "")
+        }
+        if operation == .probe {
+            return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
         }
         condition.lock()
         defer { condition.unlock() }
