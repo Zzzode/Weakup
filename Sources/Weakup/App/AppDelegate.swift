@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotkeyManager = HotkeyManager.shared
     private let historyManager = ActivityHistoryManager.shared
     private let onboardingManager = OnboardingManager.shared
-    private let closedLidSleepManager = ClosedLidSleepManager.shared
+    private lazy var closedLidSleepManager = ClosedLidSleepManager.shared
     private var viewModelObserver: Any?
     private var lastIsActive = false
     private var didRequestQuitFromMenu = false

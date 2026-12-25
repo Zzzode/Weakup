@@ -304,7 +304,8 @@ public final class ClosedLidSleepManager: ObservableObject {
             ] + Self.helperArguments(for: operation))
             guard result?.exitCode == 0 else {
                 isAuthorized = false
-                hasManagedAuthorization = defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
+                hasManagedAuthorization = Self.managedHelperFileExists()
+                    || defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
                 return
             }
         }
