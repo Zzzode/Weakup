@@ -149,7 +149,28 @@ public enum ClosedLidPrivilegedHelper {
         if [ "${#SESSION_TOKEN}" -lt 16 ]; then exit 64; fi
 
         if [ ! -x /usr/bin/shlock ]; then exit 69; fi
-        while ! /usr/bin/shlock -f "$LOCK_PATH" -p "$$"; do /bin/sleep 0.05; done
+        LOCK_ATTEMPTS=0
+        LOCK_FAILURE_ATTEMPTS=0
+        while ! /usr/bin/shlock -f "$LOCK_PATH" -p "$$"; do
+            LOCK_HOLDER=''
+            if [ -f "$LOCK_PATH" ] && [ ! -L "$LOCK_PATH" ]; then
+                IFS= read -r LOCK_HOLDER < "$LOCK_PATH" || true
+            fi
+            case "$LOCK_HOLDER" in
+                ''|*[!0-9]*) LOCK_HOLDER='' ;;
+            esac
+            if [ -n "$LOCK_HOLDER" ] && /bin/kill -0 "$LOCK_HOLDER" 2>/dev/null; then
+                LOCK_ATTEMPTS=$((LOCK_ATTEMPTS + 1))
+                if [ "$LOCK_ATTEMPTS" -ge 600 ]; then exit 69; fi
+            else
+                if [ -f "$LOCK_PATH" ] && [ ! -L "$LOCK_PATH" ]; then
+                    /bin/rm -f "$LOCK_PATH" || exit 69
+                fi
+                LOCK_FAILURE_ATTEMPTS=$((LOCK_FAILURE_ATTEMPTS + 1))
+                if [ "$LOCK_FAILURE_ATTEMPTS" -ge 20 ]; then exit 69; fi
+            fi
+            /bin/sleep 0.05
+        done
         trap '/bin/rm -f "$LOCK_PATH"' EXIT
         if [ -L "$STATE_DIR" ] || [ -L "$SESSIONS_DIR" ] || [ -L "$OWNER_PATH" ] \
             || [ -L "$CURRENT_TOKEN_FILE" ] || [ -L "$RETIRED_DIR" ]; then exit 69; fi
@@ -246,11 +267,19 @@ public enum ClosedLidPrivilegedHelper {
         fi
 
         if [ "$MODE" = "register" ]; then
-            exec 9<> "$LIVE_TOKEN_FILE"
-            if [ ! -f /dev/fd/9 ]; then exit 66; fi
-            LIVE_TOKEN=''
-            if ! IFS= read -r -t 5 -n 65 LIVE_TOKEN <&9; then exit 66; fi
-            exec 9>&-
+            if [ ! -x /usr/bin/perl ]; then exit 69; fi
+            LIVE_TOKEN=$(/usr/bin/perl -MFcntl=O_RDONLY,O_NONBLOCK,O_NOFOLLOW -e '
+                use strict;
+                use warnings;
+                sysopen(my $fh, $ARGV[0], O_RDONLY|O_NONBLOCK|O_NOFOLLOW) or exit 66;
+                my @st = stat($fh);
+                exit 66 unless @st && -f $fh;
+                my $buf = "";
+                my $n = sysread($fh, $buf, 65);
+                exit 66 unless defined $n;
+                $buf =~ s/\n.*//s;
+                print $buf;
+            ' "$LIVE_TOKEN_FILE") || exit 66
             case "$LIVE_TOKEN" in
                 ''|*[!A-Za-z0-9-]*) exit 66 ;;
             esac

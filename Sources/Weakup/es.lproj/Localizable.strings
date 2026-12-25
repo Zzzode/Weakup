@@ -183,6 +183,7 @@
 "closed_lid_detail_no_pending_request" = "La operación con la tapa cerrada se canceló porque su solicitud de restauración ya no está pendiente.";
 "closed_lid_detail_marker_not_removed" = "Se restauró la suspensión normal, pero Weakup no pudo quitar su marca de recuperación. Intenta restaurarla de nuevo.";
 "closed_lid_detail_lock_unavailable" = "Weakup no pudo obtener el bloqueo que coordina los cambios de suspensión. Inténtalo de nuevo.";
+"closed_lid_detail_live_token_write_failed" = "Weakup no pudo escribir el archivo de token de sesión activa. Comprueba el espacio disponible y los permisos, e inténtalo de nuevo.";
 "closed_lid_detail_helper_rejected" = "El asistente de tapa cerrada no pudo completar la solicitud.";
 "closed_lid_detail_launch_failed" = "Weakup no pudo iniciar el comando: %@";
 "closed_lid_detail_exit_status" = "El comando finalizó con el estado %d.";

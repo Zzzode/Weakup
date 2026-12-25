@@ -183,6 +183,7 @@
 "closed_lid_detail_no_pending_request" = "対応する復元リクエストが保留中でなくなったため、蓋の操作をキャンセルしました。";
 "closed_lid_detail_marker_not_removed" = "通常のスリープに戻りましたが、Weakup は復元マーカーを削除できませんでした。もう一度復元してください。";
 "closed_lid_detail_lock_unavailable" = "スリープ変更を調整するロックを取得できませんでした。もう一度お試しください。";
+"closed_lid_detail_live_token_write_failed" = "Weakup はライブセッションのトークンファイルを書き込めませんでした。空き容量と権限を確認して再試行してください。";
 "closed_lid_detail_helper_rejected" = "蓋用ヘルパーはリクエストを完了できませんでした。";
 "closed_lid_detail_launch_failed" = "Weakup はコマンドを起動できませんでした：%@";
 "closed_lid_detail_exit_status" = "コマンドはステータス %d で終了しました。";

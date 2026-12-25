@@ -183,6 +183,7 @@
 "closed_lid_detail_no_pending_request" = "此闔蓋操作已取消，因為對應的還原要求已不再等待處理。";
 "closed_lid_detail_marker_not_removed" = "已還原正常睡眠，但 Weakup 無法移除還原標記。請再次嘗試還原。";
 "closed_lid_detail_lock_unavailable" = "Weakup 無法取得用於協調睡眠變更的鎖定。請重試。";
+"closed_lid_detail_live_token_write_failed" = "Weakup 無法寫入即時工作階段 token 檔案。請檢查可用儲存空間與權限後重試。";
 "closed_lid_detail_helper_rejected" = "闔蓋輔助工具無法完成要求。";
 "closed_lid_detail_launch_failed" = "Weakup 無法啟動指令：%@";
 "closed_lid_detail_exit_status" = "指令結束狀態為 %d。";

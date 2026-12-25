@@ -560,6 +560,45 @@ struct ClosedLidPrivilegedHelperTests {
     }
 
     @Test
+    func `A symlinked live-token path is rejected without creating its target`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        #expect(try run(.begin, on: harness) == 0)
+        let target = harness.root.appendingPathComponent("created-through-symlink")
+        try FileManager.default.removeItem(at: harness.liveToken)
+        try FileManager.default.createSymbolicLink(at: harness.liveToken, withDestinationURL: target)
+
+        #expect(try run(
+            .register, on: harness, token: defaultSessionToken, autoRegister: false, setsLiveToken: false
+        ) == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
+        #expect(!FileManager.default.fileExists(atPath: target.path))
+        #expect(try currentToken(harness) == defaultSessionToken)
+    }
+
+    @Test
+    func `A persistent lock creation failure exits 69 within a bounded time`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.acquire, on: harness) == 0)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: harness.root.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: harness.root.path)
+        }
+
+        let started = Date()
+        #expect(try run(.release, on: harness) == ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue)
+        #expect(Date().timeIntervalSince(started) < 5)
+        #expect(try state(harness))
+        #expect(try leaseStatus(harness) == "active")
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: harness.root.path)
+        #expect(try run(.release, on: harness) == 0)
+        #expect(try !state(harness))
+    }
+
+    @Test
     func `A failed current-token replacement preserves the previous record`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }

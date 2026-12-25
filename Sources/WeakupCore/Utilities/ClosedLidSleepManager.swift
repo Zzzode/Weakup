@@ -194,6 +194,7 @@ public enum ClosedLidFailureDetail: Equatable, Sendable {
     case operationNoLongerPending
     case recoveryMarkerNotRemoved
     case lockUnavailable
+    case liveTokenWriteFailed
     case helperRejectedRequest
     case commandOutput(String)
     case launchFailed(String)
@@ -730,7 +731,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         }
         if interactive {
             guard publishLiveTokenIfNeeded() else {
-                lastError = .commandFailed(.launchFailed("The live session token file could not be written"))
+                lastError = .commandFailed(.liveTokenWriteFailed)
                 return false
             }
         } else {
@@ -836,7 +837,7 @@ public final class ClosedLidSleepManager: ObservableObject {
     private func ensureSessionTokenRegistered() async -> Bool {
         if isSessionTokenRegistered { return true }
         guard publishLiveTokenIfNeeded() else {
-            lastError = .commandFailed(.launchFailed("The live session token file could not be written"))
+            lastError = .commandFailed(.liveTokenWriteFailed)
             return false
         }
         do {

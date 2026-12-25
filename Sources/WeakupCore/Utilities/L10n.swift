@@ -768,6 +768,8 @@ extension L10n {
             string(forKey: "closed_lid_detail_marker_not_removed")
         case .lockUnavailable:
             string(forKey: "closed_lid_detail_lock_unavailable")
+        case .liveTokenWriteFailed:
+            string(forKey: "closed_lid_detail_live_token_write_failed")
         case .helperRejectedRequest:
             string(forKey: "closed_lid_detail_helper_rejected")
         case let .commandOutput(output):

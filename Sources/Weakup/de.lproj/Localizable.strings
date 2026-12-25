@@ -183,6 +183,7 @@
 "closed_lid_detail_no_pending_request" = "Der Deckelvorgang wurde abgebrochen, weil seine Wiederherstellungsanfrage nicht mehr aussteht.";
 "closed_lid_detail_marker_not_removed" = "Der normale Ruhezustand wurde wiederhergestellt, aber Weakup konnte seine Wiederherstellungsmarke nicht entfernen. Versuche die Wiederherstellung erneut.";
 "closed_lid_detail_lock_unavailable" = "Weakup konnte die Sperre für die Koordination von Ruhezustandsänderungen nicht erhalten. Versuche es erneut.";
+"closed_lid_detail_live_token_write_failed" = "Weakup konnte die Live-Sitzungstoken-Datei nicht schreiben. Prüfe Speicherplatz und Berechtigungen und versuche es erneut.";
 "closed_lid_detail_helper_rejected" = "Der Deckelhelfer konnte die Anfrage nicht abschließen.";
 "closed_lid_detail_launch_failed" = "Weakup konnte den Befehl nicht starten: %@";
 "closed_lid_detail_exit_status" = "Der Befehl wurde mit Status %d beendet.";

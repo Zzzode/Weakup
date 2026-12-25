@@ -435,7 +435,7 @@ struct ClosedLidSleepManagerTests {
         #expect(manager.hasPendingRestore)
         #expect(fixture.fake.isSleepDisabled)
         #expect(fixture.fake.adminScripts.isEmpty)
-        if case .commandFailed = manager.lastError {
+        if case .commandFailed(.liveTokenWriteFailed) = manager.lastError {
             // expected
         } else {
             Issue.record("Expected commandFailed, got \(String(describing: manager.lastError))")

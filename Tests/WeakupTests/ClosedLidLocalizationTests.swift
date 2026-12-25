@@ -14,6 +14,7 @@ struct ClosedLidLocalizationTests {
         "closed_lid_detail_no_pending_request",
         "closed_lid_detail_marker_not_removed",
         "closed_lid_detail_lock_unavailable",
+        "closed_lid_detail_live_token_write_failed",
         "closed_lid_detail_helper_rejected",
         "closed_lid_detail_launch_failed",
         "closed_lid_detail_exit_status"
@@ -58,6 +59,7 @@ struct ClosedLidLocalizationTests {
             .missingSleepSetting, .sleepSettingNotConfirmed, .sleepSettingStillDisabled,
             .ruleNotVerified, .ruleNotRemoved, .operationNoLongerPending,
             .recoveryMarkerNotRemoved, .lockUnavailable, .helperRejectedRequest,
+            .liveTokenWriteFailed,
             .commandOutput("raw output"), .launchFailed("raw launch error"), .exitStatus(42)
         ]
         for reason in reasons {
