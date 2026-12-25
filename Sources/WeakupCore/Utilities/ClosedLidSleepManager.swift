@@ -265,6 +265,7 @@ public final class ClosedLidSleepManager: ObservableObject {
     private var synchronizationTask: Task<Void, Never>?
     private var needsSynchronization = false
     private var authorizationTask: Task<Bool, Never>?
+    private var isSessionTokenRegistered = false
     private var isTerminating = false
     private var isShowingAdministratorPrompt = false
 
@@ -291,7 +292,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         executor: ShellCommandExecuting,
         defaults: UserDefaults,
         recoveryJournal: URL? = nil,
-        sessionToken: String = UUID().uuidString.lowercased()
+        sessionToken: String = ClosedLidSleepManager.makeSessionToken()
     ) {
         self.executor = executor
         self.defaults = defaults
@@ -709,6 +710,9 @@ public final class ClosedLidSleepManager: ObservableObject {
             isApplied = false
             return true
         }
+        if !interactive {
+            guard await ensureSessionTokenRegistered() else { return false }
+        }
 
         // Always acquire the helper lock before deciding the flag is already
         // normal. Reading it without the lock could clear the journal while a
@@ -717,7 +721,10 @@ public final class ClosedLidSleepManager: ObservableObject {
         do {
             if interactive {
                 result = try await runAsAdministrator(
-                    Self.interactiveRestoreScript(sessionToken: activeSessionToken ?? sessionToken),
+                    Self.interactiveRestoreScript(
+                        sessionToken: sessionToken,
+                        activeSessionToken: activeSessionToken
+                    ),
                     prompt: L10n.shared.closedLidRetryRestore
                 )
             } else {
@@ -754,6 +761,17 @@ public final class ClosedLidSleepManager: ObservableObject {
 
     private func recordPendingRestore() async -> Bool {
         let wasPending = hasPendingRestore
+        guard await ensureSessionTokenRegistered() else { return false }
+        if
+            let recoveryJournal, let existingToken = Self.readSessionToken(from: recoveryJournal),
+            existingToken != sessionToken
+        {
+            defaults.set(true, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
+            hasPendingRestore = true
+            needsStartupRecovery = true
+            activeSessionToken = existingToken
+            guard await restoreOwnedSleepFlag() else { return false }
+        }
         activeSessionToken = sessionToken
         defaults.set(true, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
         hasPendingRestore = true
@@ -787,6 +805,29 @@ public final class ClosedLidSleepManager: ObservableObject {
         hasPendingRestore = false
         needsStartupRecovery = false
         activeSessionToken = nil
+    }
+
+    private func ensureSessionTokenRegistered() async -> Bool {
+        if isSessionTokenRegistered { return true }
+        do {
+            let result = try await runPrivilegedHelper(.register, sessionToken: sessionToken)
+            guard result.exitCode == 0 else {
+                if Self.looksLikeAuthorizationFailure(result) {
+                    isAuthorized = false
+                    hasManagedAuthorization = Self.managedAuthorizationArtifactExists()
+                        || defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
+                    lastError = .notAuthorized
+                } else {
+                    lastError = .commandFailed(Self.helperDetail(from: result))
+                }
+                return false
+            }
+            isSessionTokenRegistered = true
+            return true
+        } catch {
+            lastError = .commandFailed(.launchFailed(error.localizedDescription))
+            return false
+        }
     }
 
     private func finishRestore() -> Bool {
@@ -833,11 +874,12 @@ public final class ClosedLidSleepManager: ObservableObject {
 
     private func runPrivilegedHelper(
         _ operation: ClosedLidPrivilegedHelper
-            .Operation
+            .Operation,
+        sessionToken explicitToken: String? = nil
     ) async throws
         -> ShellCommandResult
     {
-        let input = operation == .probe ? nil : (activeSessionToken ?? sessionToken) + "\n"
+        let input = operation == .probe ? nil : (explicitToken ?? activeSessionToken ?? sessionToken) + "\n"
         return try await run(
             Self.sudoPath,
             arguments: ["-n", "-k", "-u", "root"] + Self.helperArguments(for: operation),
@@ -882,8 +924,8 @@ public final class ClosedLidSleepManager: ObservableObject {
     nonisolated static func sudoersRule(userID: uid_t, helperPath: String? = nil) -> String {
         let resolvedHelperPath = helperPath ?? ClosedLidPrivilegedHelper.helperPath(forUser: userID)
         return """
-        # Managed by Weakup. Permits only the four exact helper commands below.
-        #\(userID) ALL=(root) NOPASSWD: \(helperCommand(operation: .begin, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .acquire, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .release, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .probe, userID: userID, helperPath: resolvedHelperPath))
+        # Managed by Weakup. Permits only the five exact helper commands below.
+        #\(userID) ALL=(root) NOPASSWD: \(helperCommand(operation: .begin, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .acquire, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .release, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .register, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .probe, userID: userID, helperPath: resolvedHelperPath))
 
         """
     }
@@ -1054,7 +1096,8 @@ public final class ClosedLidSleepManager: ObservableObject {
         journalPath: String? = nil,
         helperPath: String? = nil,
         helperOwner: String = "root:wheel",
-        sessionToken: String = "0000000000000000"
+        sessionToken: String = "0000000000000000",
+        activeSessionToken: String? = nil
     )
         -> String
     {
@@ -1066,6 +1109,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         )
         let encodedHelper = Data(helperSource.utf8).base64EncodedString()
         let helperDirectory = URL(fileURLWithPath: resolvedHelperPath).deletingLastPathComponent().path
+        let previousToken = activeSessionToken ?? sessionToken
         return """
         set -e
         umask 077
@@ -1086,7 +1130,8 @@ public final class ClosedLidSleepManager: ObservableObject {
         /usr/sbin/chown "$OWNER" "$HELPER_FILE"
         /bin/chmod 0755 "$HELPER_FILE"
         /bin/mv -f "$HELPER_FILE" "$HELPER"
-        /usr/bin/printf '%s\n' \(shellLiteral(sessionToken)) | "$HELPER" release \(userID)
+        /usr/bin/printf '%s\n' \(shellLiteral(sessionToken)) | "$HELPER" register \(userID)
+        /usr/bin/printf '%s\n' \(shellLiteral(previousToken)) | "$HELPER" release \(userID)
         """
     }
 
@@ -1105,6 +1150,11 @@ public final class ClosedLidSleepManager: ObservableObject {
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-")
         guard token.count >= 16, token.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
         return token
+    }
+
+    nonisolated private static func makeSessionToken() -> String {
+        let nanoseconds = UInt64(Date().timeIntervalSince1970 * 1_000_000_000)
+        return "\(nanoseconds)-\(UUID().uuidString.lowercased())"
     }
 
     private static func helperDetail(from result: ShellCommandResult) -> ClosedLidFailureDetail {

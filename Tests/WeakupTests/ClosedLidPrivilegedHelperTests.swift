@@ -174,6 +174,14 @@ struct ClosedLidPrivilegedHelperTests {
         return String(lines[1]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private func currentToken(_ harness: Harness, userID: UInt32 = 501) throws -> String? {
+        let url = harness.journal.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("current-token-\(userID)")
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try String(contentsOf: url, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func makeHelperProcess(
         _ operation: ClosedLidPrivilegedHelper.Operation,
         on harness: Harness,
@@ -199,14 +207,29 @@ struct ClosedLidPrivilegedHelperTests {
         on harness: Harness,
         userID: UInt32 = 501,
         argumentUserID: UInt32? = nil,
-        token: String? = nil
+        token: String? = nil,
+        autoRegister: Bool = true
     ) throws
         -> Int32
     {
+        let resolvedToken = token ?? defaultSessionToken
+        if autoRegister, operation == .begin || operation == .acquire || operation == .release {
+            if try currentToken(harness, userID: userID) != resolvedToken {
+                let registered = try run(
+                    .register,
+                    on: harness,
+                    userID: userID,
+                    argumentUserID: argumentUserID,
+                    token: resolvedToken,
+                    autoRegister: false
+                )
+                if registered != 0 { return registered }
+            }
+        }
         let process = makeHelperProcess(
             operation, on: harness, userID: userID, argumentUserID: argumentUserID
         )
-        try launch(process, token: operation == .probe ? nil : (token ?? defaultSessionToken))
+        try launch(process, token: operation == .probe ? nil : resolvedToken)
         process.waitUntilExit()
         return process.terminationStatus
     }
@@ -395,8 +418,8 @@ struct ClosedLidPrivilegedHelperTests {
     func `A delayed operation from an old session generation cannot affect its replacement`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }
-        let oldToken = "old-session-token-0001"
-        let newToken = "new-session-token-0002"
+        let oldToken = "1000000000000000-old-session-token"
+        let newToken = "2000000000000000-new-session-token"
 
         #expect(try run(.begin, on: harness, token: oldToken) == 0)
         #expect(try run(.acquire, on: harness, token: oldToken) == 0)
@@ -408,10 +431,10 @@ struct ClosedLidPrivilegedHelperTests {
         #expect(try run(.acquire, on: harness, token: newToken) == 0)
         #expect(try leaseToken(harness) == newToken)
 
-        #expect(try run(.release, on: harness, token: oldToken) == 0)
-        #expect(try run(.begin, on: harness, token: oldToken)
+        #expect(try run(.release, on: harness, token: oldToken, autoRegister: false) == 0)
+        #expect(try run(.begin, on: harness, token: oldToken, autoRegister: false)
             == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
-        #expect(try run(.acquire, on: harness, token: oldToken)
+        #expect(try run(.acquire, on: harness, token: oldToken, autoRegister: false)
             == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
         #expect(try state(harness))
         #expect(try leaseStatus(harness) == "active")
@@ -419,6 +442,32 @@ struct ClosedLidPrivilegedHelperTests {
 
         #expect(try run(.release, on: harness, token: newToken) == 0)
         #expect(try !state(harness))
+    }
+
+    @Test
+    func `A retired generation begin is fenced before and after replacement registration`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        let oldToken = "1000000000000000-old-session-token"
+        let newToken = "2000000000000000-new-session-token"
+
+        // Ordering 1: the old begin wins the race before the replacement registers.
+        #expect(try run(.begin, on: harness, token: oldToken) == 0)
+        #expect(try currentToken(harness) == oldToken)
+        #expect(try run(.register, on: harness, token: newToken) == 0)
+        #expect(try currentToken(harness) == newToken)
+        #expect(try run(.begin, on: harness, token: newToken, autoRegister: false)
+            == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
+        #expect(try run(.release, on: harness, token: oldToken, autoRegister: false) == 0)
+        #expect(try run(.begin, on: harness, token: newToken, autoRegister: false) == 0)
+        #expect(try leaseToken(harness) == newToken)
+
+        // Ordering 2: the old begin arrives after the replacement registered.
+        #expect(try run(.begin, on: harness, token: oldToken, autoRegister: false)
+            == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
+        #expect(try leaseStatus(harness) == "intent")
+        #expect(try leaseToken(harness) == newToken)
+        #expect(try run(.release, on: harness, token: newToken, autoRegister: false) == 0)
     }
 
     @Test

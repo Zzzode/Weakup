@@ -72,13 +72,14 @@ struct ClosedLidSleepManagerTests {
     }
 
     @Test
-    func `Sudoers rule permits only the four exact helper commands`() {
+    func `Sudoers rule permits only the five exact helper commands`() {
         let rule = ClosedLidSleepManager.sudoersRule(userID: 501)
         let helper = ClosedLidPrivilegedHelper.helperPath(forUser: 501)
         #expect(rule.contains(
             "#501 ALL=(root) NOPASSWD: \(helper) begin 501, "
                 + "\(helper) acquire 501, "
                 + "\(helper) release 501, "
+                + "\(helper) register 501, "
                 + "\(helper) probe 501"
         ))
         let nonCommentLines = rule.split(separator: "\n").filter { !$0.hasPrefix("# ") }
@@ -1003,6 +1004,9 @@ private final class RelaunchLockedExecutor: ShellCommandExecuting, @unchecked Se
             return ShellCommandResult(exitCode: 0, stdout: "allowed", stderr: "")
         }
         if operation == .probe {
+            return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
+        }
+        if operation == .register {
             return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
         }
         condition.lock()

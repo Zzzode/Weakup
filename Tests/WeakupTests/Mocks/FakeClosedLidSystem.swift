@@ -79,7 +79,7 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
                         stderr: _authorized ? "" : "sudo: a password is required"
                     )
                 }
-                if operation != .probe {
+                if operation != .probe, operation != .register {
                     _helperOperations.append(operation.rawValue)
                 }
                 guard _authorized else {
@@ -182,6 +182,8 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
             if probeFails {
                 return ShellCommandResult(exitCode: 1, stdout: "", stderr: "sudo: a password is required")
             }
+            return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
+        case .register:
             return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
         }
     }

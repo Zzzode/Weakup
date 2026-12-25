@@ -56,6 +56,7 @@ public enum ClosedLidPrivilegedHelper {
         case begin
         case acquire
         case release
+        case register
         case probe
     }
 
@@ -107,6 +108,8 @@ public enum ClosedLidPrivilegedHelper {
         STATE_DIR=\#(state)
         OWNER_PATH="$STATE_DIR/owner"
         BOOT_FILE="$STATE_DIR/boot"
+        CURRENT_TOKEN_FILE="$STATE_DIR/current-token-$EXPECTED_UID"
+        RETIRED_DIR="$STATE_DIR/retired-$EXPECTED_UID"
         LOCK_PATH=\#(lockFile)
         HELPER_PATH=\#(helper)
         PMSET_PATH=\#(pmset)
@@ -116,10 +119,11 @@ public enum ClosedLidPrivilegedHelper {
         MODE="$1"
         USER_ARG="$2"
         case "$MODE" in
-            acquire|begin|release|probe) ;;
+            acquire|begin|release|register|probe) ;;
             locked:acquire) MODE=acquire; LOCKED=1 ;;
             locked:begin) MODE=begin; LOCKED=1 ;;
             locked:release) MODE=release; LOCKED=1 ;;
+            locked:register) MODE=register; LOCKED=1 ;;
             *) exit 64 ;;
         esac
         if [ "$USER_ARG" != "$EXPECTED_UID" ]; then exit 64; fi
@@ -128,7 +132,8 @@ public enum ClosedLidPrivilegedHelper {
         if [ "$LOCKED" -eq 0 ]; then
             exec /usr/bin/lockf -k "$LOCK_PATH" /bin/sh "$HELPER_PATH" "locked:$MODE" "$USER_ARG"
         fi
-        if [ -L "$STATE_DIR" ] || [ -L "$SESSIONS_DIR" ] || [ -L "$OWNER_PATH" ]; then exit 69; fi
+        if [ -L "$STATE_DIR" ] || [ -L "$SESSIONS_DIR" ] || [ -L "$OWNER_PATH" ] \
+            || [ -L "$CURRENT_TOKEN_FILE" ] || [ -L "$RETIRED_DIR" ]; then exit 69; fi
 
         SESSION_TOKEN=''
         if ! IFS= read -r SESSION_TOKEN; then exit 64; fi
@@ -149,6 +154,12 @@ public enum ClosedLidPrivilegedHelper {
                 /bin/chmod 0755 "$SESSIONS_DIR" || exit 69
             fi
             if [ -e "$OWNER_PATH" ] && [ ! -f "$OWNER_PATH" ]; then exit 69; fi
+            if [ -e "$RETIRED_DIR" ] && [ ! -d "$RETIRED_DIR" ]; then exit 69; fi
+            if [ ! -d "$RETIRED_DIR" ]; then
+                /bin/mkdir -m 0755 "$RETIRED_DIR" || exit 69
+                /bin/chmod 0755 "$RETIRED_DIR" || exit 69
+            fi
+            if [ -e "$CURRENT_TOKEN_FILE" ] && [ ! -f "$CURRENT_TOKEN_FILE" ]; then exit 69; fi
         }
 
         read_state() {
@@ -215,9 +226,52 @@ public enum ClosedLidPrivilegedHelper {
             for FILE in "$SESSIONS_DIR"/*; do
                 if [ -f "$FILE" ]; then /bin/rm -f "$FILE" || exit 69; fi
             done
+            for FILE in "$RETIRED_DIR"/*; do
+                if [ -f "$FILE" ]; then /bin/rm -f "$FILE" || exit 69; fi
+            done
             /bin/rm -f "$OWNER_PATH" || exit 69
             /usr/bin/printf '%s\n' "$BOOT_ID" > "$BOOT_FILE" || exit 69
         fi
+
+        if [ "$MODE" = "register" ]; then
+            if [ -f "$RETIRED_DIR/$SESSION_TOKEN" ]; then exit 66; fi
+            CURRENT=''
+            if [ -f "$CURRENT_TOKEN_FILE" ]; then
+                if ! CURRENT=$(/usr/bin/head -n 1 "$CURRENT_TOKEN_FILE"); then exit 69; fi
+                case "$CURRENT" in
+                    ''|*[!A-Za-z0-9-]*) exit 69 ;;
+                esac
+                if [ "${#CURRENT}" -lt 16 ]; then exit 69; fi
+            fi
+            if [ -n "$CURRENT" ] && [ "$CURRENT" != "$SESSION_TOKEN" ]; then
+                OLDEST=$(LC_ALL=C /usr/bin/printf '%s\n%s\n' "$CURRENT" "$SESSION_TOKEN" \
+                    | LC_ALL=C /usr/bin/sort | /usr/bin/head -n 1) || exit 69
+                if [ "$OLDEST" != "$CURRENT" ]; then exit 66; fi
+                /usr/bin/printf 'retired\n' > "$RETIRED_DIR/$CURRENT" || exit 69
+            fi
+            if [ -f "$JOURNAL_PATH" ]; then
+                if ! FILE_TOKEN=$(/usr/bin/sed -n '2p' "$JOURNAL_PATH"); then exit 69; fi
+                if [ -n "$FILE_TOKEN" ] && [ "$FILE_TOKEN" != "$SESSION_TOKEN" ]; then
+                    case "$FILE_TOKEN" in
+                        *[!A-Za-z0-9-]*) exit 69 ;;
+                    esac
+                    if [ "${#FILE_TOKEN}" -lt 16 ]; then exit 69; fi
+                    OLDEST=$(LC_ALL=C /usr/bin/printf '%s\n%s\n' "$FILE_TOKEN" "$SESSION_TOKEN" \
+                        | LC_ALL=C /usr/bin/sort | /usr/bin/head -n 1) || exit 69
+                    if [ "$OLDEST" != "$FILE_TOKEN" ]; then exit 66; fi
+                    /usr/bin/printf 'retired\n' > "$RETIRED_DIR/$FILE_TOKEN" || exit 69
+                fi
+            fi
+            /usr/bin/printf '%s\n' "$SESSION_TOKEN" > "$CURRENT_TOKEN_FILE" || exit 69
+            exit 0
+        fi
+
+        require_current_token() {
+            if [ ! -f "$CURRENT_TOKEN_FILE" ]; then return 66; fi
+            if ! CURRENT=$(/usr/bin/head -n 1 "$CURRENT_TOKEN_FILE"); then return 69; fi
+            if [ "$CURRENT" != "$SESSION_TOKEN" ]; then return 66; fi
+            return 0
+        }
 
         other_active_session() {
             OTHER_ACTIVE=0
@@ -251,6 +305,7 @@ public enum ClosedLidPrivilegedHelper {
         }
 
         if [ "$MODE" = "begin" ]; then
+            require_current_token
             if [ -e "$JOURNAL_PATH" ] && [ ! -f "$JOURNAL_PATH" ]; then exit 69; fi
             STATUS=''
             if [ -f "$JOURNAL_PATH" ]; then
@@ -271,6 +326,7 @@ public enum ClosedLidPrivilegedHelper {
         }
 
         if [ "$MODE" = "acquire" ]; then
+            require_current_token
             if [ -L "$JOURNAL_PATH" ] || [ ! -f "$JOURNAL_PATH" ]; then exit 66; fi
             if ! FILE_TOKEN=$(/usr/bin/sed -n '2p' "$JOURNAL_PATH"); then exit 69; fi
             if [ "$FILE_TOKEN" != "$SESSION_TOKEN" ]; then exit 66; fi
@@ -304,6 +360,15 @@ public enum ClosedLidPrivilegedHelper {
 
         if [ ! -e "$JOURNAL_PATH" ]; then exit 0; fi
         if [ ! -f "$JOURNAL_PATH" ]; then exit 69; fi
+        RELEASE_ALLOWED=0
+        if [ -f "$CURRENT_TOKEN_FILE" ]; then
+            if ! CURRENT=$(/usr/bin/head -n 1 "$CURRENT_TOKEN_FILE"); then exit 69; fi
+            if [ "$CURRENT" = "$SESSION_TOKEN" ]; then RELEASE_ALLOWED=1; fi
+        fi
+        if [ "$RELEASE_ALLOWED" -eq 0 ] && [ -f "$RETIRED_DIR/$SESSION_TOKEN" ]; then
+            RELEASE_ALLOWED=1
+        fi
+        if [ "$RELEASE_ALLOWED" -eq 0 ]; then exit 0; fi
         if ! STATUS=$(/usr/bin/head -n 1 "$JOURNAL_PATH"); then exit 69; fi
         if ! FILE_TOKEN=$(/usr/bin/sed -n '2p' "$JOURNAL_PATH"); then exit 69; fi
         if [ "$FILE_TOKEN" != "$SESSION_TOKEN" ]; then exit 0; fi
