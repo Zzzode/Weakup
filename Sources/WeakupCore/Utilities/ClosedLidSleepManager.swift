@@ -168,7 +168,6 @@ public enum ClosedLidFailureDetail: Equatable, Sendable {
     case ruleNotRemoved
     case operationNoLongerPending
     case recoveryMarkerNotRemoved
-    case recoveryMarkerNotCreated(String)
     case lockUnavailable
     case helperRejectedRequest
     case commandOutput(String)
@@ -256,7 +255,8 @@ public final class ClosedLidSleepManager: ObservableObject {
         executor: ShellCommandExecuting = ProcessShellCommandExecutor(),
         defaults: UserDefaults? = nil
     ) {
-        let recoveryJournal = defaults == nil ? ClosedLidPrivilegedHelper.recoveryJournal(forUser: getuid()) : nil
+        let recoveryJournal = defaults == nil ? Optional(ClosedLidPrivilegedHelper.recoveryJournal(forUser: getuid())) :
+            nil
         self.init(executor: executor, defaults: defaults ?? UserDefaultsStore.shared, recoveryJournal: recoveryJournal)
     }
 
@@ -319,7 +319,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         -> [String]
     {
         [
-            ClosedLidPrivilegedHelper.executablePath,
+            ClosedLidPrivilegedHelper.helperPath(forUser: userID),
             operation.rawValue,
             String(userID)
         ]
@@ -616,12 +616,9 @@ public final class ClosedLidSleepManager: ObservableObject {
         }
         guard wantsStrongSleep else { return }
 
-        // Arm recovery before spawning sudo. There must never be a crash
-        // window in which the host setting was changed but no intent exists.
-        do {
-            try recordPendingRestore()
-        } catch {
-            lastError = .commandFailed(.recoveryMarkerNotCreated(error.localizedDescription))
+        // Arm recovery through the helper before asking it to change the flag.
+        // The root-owned journal and the write are serialized by the same lock.
+        guard await recordPendingRestore() else {
             isApplied = false
             return
         }
@@ -710,17 +707,20 @@ public final class ClosedLidSleepManager: ObservableObject {
         }
     }
 
-    private func recordPendingRestore() throws {
-        if let recoveryJournal {
-            try FileManager.default.createDirectory(
-                at: recoveryJournal.deletingLastPathComponent(), withIntermediateDirectories: true
-            )
-            try Data("Weakup closed-lid restore pending\n".utf8).write(to: recoveryJournal, options: .atomic)
-        } else {
-            // Injected stores keep tests and embeddings isolated.
-            defaults.set(true, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
-        }
+    private func recordPendingRestore() async -> Bool {
+        defaults.set(true, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
         hasPendingRestore = true
+        do {
+            let result = try await runPrivilegedHelper(.begin)
+            guard result.exitCode == 0 else {
+                lastError = .commandFailed(Self.helperDetail(from: result))
+                return false
+            }
+            return true
+        } catch {
+            lastError = .commandFailed(.launchFailed(error.localizedDescription))
+            return false
+        }
     }
 
     private func finishRestore() -> Bool {
@@ -801,21 +801,23 @@ public final class ClosedLidSleepManager: ObservableObject {
     // MARK: Scripts
 
     /// The exact sudoers rule installed by Weakup. Exposed internally for tests.
-    nonisolated static func sudoersRule(userID: uid_t) -> String {
-        """
-        # Managed by Weakup. Permits only the two exact helper commands below.
-        #\(userID) ALL=(root) NOPASSWD: \(helperCommand(operation: .apply, userID: userID)), \(helperCommand(operation: .restore, userID: userID))
+    nonisolated static func sudoersRule(userID: uid_t, helperPath: String? = nil) -> String {
+        let resolvedHelperPath = helperPath ?? ClosedLidPrivilegedHelper.helperPath(forUser: userID)
+        return """
+        # Managed by Weakup. Permits only the three exact helper commands below.
+        #\(userID) ALL=(root) NOPASSWD: \(helperCommand(operation: .begin, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .apply, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .restore, userID: userID, helperPath: resolvedHelperPath))
 
         """
     }
 
     nonisolated private static func helperCommand(
         operation: ClosedLidPrivilegedHelper.Operation,
-        userID: uid_t
+        userID: uid_t,
+        helperPath: String
     )
         -> String
     {
-        helperArguments(for: operation, userID: userID).joined(separator: " ")
+        [helperPath, operation.rawValue, String(userID)].joined(separator: " ")
     }
 
     nonisolated private static func shellLiteral(_ value: String) -> String {
@@ -831,26 +833,29 @@ public final class ClosedLidSleepManager: ObservableObject {
         journalPath: String? = nil,
         sudoersPath: String = sudoersPath,
         sudoersDirectory: String = sudoersDirectory,
-        helperPath: String = ClosedLidPrivilegedHelper.executablePath,
+        helperPath: String? = nil,
         helperOwner: String = "root:wheel",
         validateFullConfig: String = "/usr/sbin/visudo -c >/dev/null"
     )
         -> String
     {
-        let encodedRule = Data(Self.sudoersRule(userID: userID).utf8).base64EncodedString()
+        let resolvedHelperPath = helperPath ?? ClosedLidPrivilegedHelper.helperPath(forUser: userID)
+        let encodedRule = Data(
+            Self.sudoersRule(userID: userID, helperPath: resolvedHelperPath).utf8
+        ).base64EncodedString()
         let helperSource = ClosedLidPrivilegedHelper.scriptSource(
             userID: userID,
-            journalPath: journalPath ?? ClosedLidPrivilegedHelper.recoveryJournal(forUser: userID)?.path ?? "",
-            helperPath: helperPath
+            journalPath: journalPath ?? ClosedLidPrivilegedHelper.recoveryJournal(forUser: userID).path,
+            helperPath: resolvedHelperPath
         )
         let encodedHelper = Data(helperSource.utf8).base64EncodedString()
-        let helperDirectory = URL(fileURLWithPath: helperPath).deletingLastPathComponent().path
+        let helperDirectory = URL(fileURLWithPath: resolvedHelperPath).deletingLastPathComponent().path
         return """
         set -e
         umask 077
         DEST=\(shellLiteral(sudoersPath))
         SUDOERS_DIR=\(shellLiteral(sudoersDirectory))
-        HELPER=\(shellLiteral(helperPath))
+        HELPER=\(shellLiteral(resolvedHelperPath))
         HELPER_DIR=\(shellLiteral(helperDirectory))
         OWNER=\(shellLiteral(helperOwner))
         if [ -L "$HELPER_DIR" ]; then exit 1; fi
@@ -927,14 +932,15 @@ public final class ClosedLidSleepManager: ObservableObject {
     nonisolated static func removeAuthorizationScript(
         userID: uid_t = getuid(),
         sudoersPath: String = sudoersPath,
-        helperPath: String = ClosedLidPrivilegedHelper.executablePath
+        helperPath: String? = nil
     )
         -> String
     {
-        """
+        let resolvedHelperPath = helperPath ?? ClosedLidPrivilegedHelper.helperPath(forUser: userID)
+        return """
         set -e
         DEST=\(shellLiteral(sudoersPath))
-        HELPER=\(shellLiteral(helperPath))
+        HELPER=\(shellLiteral(resolvedHelperPath))
         if [ -L "$DEST" ]; then exit 1; fi
         if [ -e "$DEST" ]; then
             [ -f "$DEST" ] || exit 1
@@ -946,31 +952,33 @@ public final class ClosedLidSleepManager: ObservableObject {
         if [ -L "$HELPER" ]; then exit 1; fi
         if [ -e "$HELPER" ] && [ ! -f "$HELPER" ]; then exit 1; fi
         if [ -e "$DEST" ]; then /bin/rm -f "$DEST"; fi
+        if [ -e "$HELPER" ]; then /bin/rm -f "$HELPER"; fi
         """
     }
 
     /// Builds the one-time administrator recovery script. It refreshes the
     /// embedded helper so recovery still works after the sudoers grant was
-    /// removed. The shared helper is retained on ordinary authorization removal.
+    /// removed. Removal targets only this user's helper path.
     nonisolated static func interactiveRestoreScript(
         userID: uid_t = getuid(),
         journalPath: String? = nil,
-        helperPath: String = ClosedLidPrivilegedHelper.executablePath,
+        helperPath: String? = nil,
         helperOwner: String = "root:wheel"
     )
         -> String
     {
+        let resolvedHelperPath = helperPath ?? ClosedLidPrivilegedHelper.helperPath(forUser: userID)
         let helperSource = ClosedLidPrivilegedHelper.scriptSource(
             userID: userID,
-            journalPath: journalPath ?? ClosedLidPrivilegedHelper.recoveryJournal(forUser: userID)?.path ?? "",
-            helperPath: helperPath
+            journalPath: journalPath ?? ClosedLidPrivilegedHelper.recoveryJournal(forUser: userID).path,
+            helperPath: resolvedHelperPath
         )
         let encodedHelper = Data(helperSource.utf8).base64EncodedString()
-        let helperDirectory = URL(fileURLWithPath: helperPath).deletingLastPathComponent().path
+        let helperDirectory = URL(fileURLWithPath: resolvedHelperPath).deletingLastPathComponent().path
         return """
         set -e
         umask 077
-        HELPER=\(shellLiteral(helperPath))
+        HELPER=\(shellLiteral(resolvedHelperPath))
         HELPER_DIR=\(shellLiteral(helperDirectory))
         OWNER=\(shellLiteral(helperOwner))
         if [ -L "$HELPER_DIR" ]; then exit 1; fi

@@ -182,7 +182,6 @@
 "closed_lid_detail_rule_not_removed" = "La vérification des autorisations réussit toujours après la suppression. Une autre règle autorise peut-être l’assistant.";
 "closed_lid_detail_no_pending_request" = "L’opération capot fermé a été annulée car sa demande de rétablissement n’est plus en attente.";
 "closed_lid_detail_marker_not_removed" = "La veille normale a été rétablie, mais Weakup n’a pas pu supprimer son marqueur de récupération. Réessayez de rétablir la veille.";
-"closed_lid_detail_marker_not_created" = "Weakup n’a pas pu créer son marqueur de récupération : %@";
 "closed_lid_detail_lock_unavailable" = "Weakup n’a pas pu obtenir le verrou qui coordonne les modifications de veille. Réessayez.";
 "closed_lid_detail_helper_rejected" = "L’assistant capot fermé n’a pas pu exécuter la demande.";
 "closed_lid_detail_launch_failed" = "Weakup n’a pas pu lancer la commande : %@";

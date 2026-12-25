@@ -131,6 +131,8 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
 
     private func perform(_ operation: ClosedLidPrivilegedHelper.Operation) -> ShellCommandResult {
         switch operation {
+        case .begin:
+            return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
         case .apply:
             guard !failApply else {
                 return ShellCommandResult(exitCode: 1, stdout: "", stderr: "pmset: failed to set SleepDisabled")
@@ -148,7 +150,9 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
 
     private static func operation(in arguments: [String]) -> ClosedLidPrivilegedHelper.Operation? {
         guard
-            let helper = arguments.firstIndex(of: ClosedLidPrivilegedHelper.executablePath),
+            let helper = arguments.firstIndex(
+                of: ClosedLidPrivilegedHelper.helperPath(forUser: getuid())
+            ),
             arguments.indices.contains(helper + 1) else
         {
             return nil

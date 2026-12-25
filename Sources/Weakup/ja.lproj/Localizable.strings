@@ -182,7 +182,6 @@
 "closed_lid_detail_rule_not_removed" = "削除後も権限チェックが成功します。別のポリシーがヘルパーを許可している可能性があります。";
 "closed_lid_detail_no_pending_request" = "対応する復元リクエストが保留中でなくなったため、蓋の操作をキャンセルしました。";
 "closed_lid_detail_marker_not_removed" = "通常のスリープに戻りましたが、Weakup は復元マーカーを削除できませんでした。もう一度復元してください。";
-"closed_lid_detail_marker_not_created" = "Weakup は復元マーカーを作成できませんでした：%@";
 "closed_lid_detail_lock_unavailable" = "スリープ変更を調整するロックを取得できませんでした。もう一度お試しください。";
 "closed_lid_detail_helper_rejected" = "蓋用ヘルパーはリクエストを完了できませんでした。";
 "closed_lid_detail_launch_failed" = "Weakup はコマンドを起動できませんでした：%@";

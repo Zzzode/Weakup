@@ -72,13 +72,13 @@ struct ClosedLidSleepManagerTests {
     }
 
     @Test
-    func `Sudoers rule permits only the two exact helper commands`() {
+    func `Sudoers rule permits only the three exact helper commands`() {
         let rule = ClosedLidSleepManager.sudoersRule(userID: 501)
+        let helper = ClosedLidPrivilegedHelper.helperPath(forUser: 501)
         #expect(rule.contains(
-            "#501 ALL=(root) NOPASSWD: \(ClosedLidPrivilegedHelper.executablePath) "
-                + "apply 501, "
-                + "\(ClosedLidPrivilegedHelper.executablePath) "
-                + "restore 501"
+            "#501 ALL=(root) NOPASSWD: \(helper) begin 501, "
+                + "\(helper) apply 501, "
+                + "\(helper) restore 501"
         ))
         let nonCommentLines = rule.split(separator: "\n").filter { !$0.hasPrefix("# ") }
         #expect(nonCommentLines.count == 1)
@@ -138,7 +138,7 @@ struct ClosedLidSleepManagerTests {
         #expect(!script.contains("/usr/bin/cmp"))
         #expect(!script.contains("/bin/ln -h"))
         #expect(script.contains("/etc/sudoers.d/weakup-disablesleep-\(getuid())"))
-        #expect(script.contains(ClosedLidPrivilegedHelper.executablePath))
+        #expect(script.contains(ClosedLidPrivilegedHelper.helperPath(forUser: getuid())))
         #expect(!fixture.fake.adminPrompts.isEmpty)
         #expect(!(fixture.fake.adminPrompts.first ?? "").isEmpty)
     }
@@ -316,7 +316,7 @@ struct ClosedLidSleepManagerTests {
         #expect(!manager.isApplied)
         #expect(!fake.isSleepDisabled)
         #expect(!fixture.defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag))
-        #expect(fake.helperOperations == ["restore", "apply", "restore"])
+        #expect(fake.helperOperations == ["restore", "begin", "apply", "restore"])
     }
 
     @Test
@@ -501,7 +501,7 @@ struct ClosedLidSleepManagerTests {
             if case .verificationFailed = manager.lastError { return true }
             return false
         })
-        #expect(fixture.fake.helperOperations == ["restore", "apply", "restore"])
+        #expect(fixture.fake.helperOperations == ["restore", "begin", "apply", "restore"])
         #expect(!fixture.fake.isSleepDisabled)
         #expect(!manager.hasPendingRestore)
         #expect(!manager.isApplied)
@@ -515,6 +515,7 @@ struct ClosedLidSleepManagerTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
         let journal = directory.appendingPathComponent("recovery")
+        fixture.executor.journalToClear = journal
         let manager = ClosedLidSleepManager(
             executor: fixture.executor, defaults: fixture.defaults, recoveryJournal: journal
         )
@@ -524,11 +525,10 @@ struct ClosedLidSleepManagerTests {
         manager.setSleepPreventionActive(true)
         #expect(await waitUntil { fixture.executor.isEnableWaiting })
         #expect(FileManager.default.fileExists(atPath: journal.path))
-        #expect(!fixture.defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag))
+        #expect(fixture.defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag))
         fixture.executor.resumeEnable()
         #expect(await waitUntil { manager.isApplied })
 
-        fixture.executor.journalToClear = journal
         let nextLaunch = ClosedLidSleepManager(
             executor: fixture.executor, defaults: fixture.defaults, recoveryJournal: journal
         )
@@ -550,7 +550,7 @@ struct ClosedLidSleepManagerTests {
         manager.bootstrap()
         manager.setSleepPreventionActive(true)
         #expect(await waitUntil { manager.isApplied })
-        #expect(fixture.fake.helperOperations == ["restore", "restore", "apply"])
+        #expect(fixture.fake.helperOperations == ["restore", "restore", "begin", "apply"])
         await manager.restoreForTermination()
         #expect(!manager.hasPendingRestore)
     }
@@ -710,7 +710,9 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
     func run(executablePath: String, arguments: [String]) throws -> ShellCommandResult {
         if executablePath == "/usr/bin/sudo" {
             guard
-                let index = arguments.firstIndex(of: ClosedLidPrivilegedHelper.executablePath),
+                let index = arguments.firstIndex(
+                    of: ClosedLidPrivilegedHelper.helperPath(forUser: getuid())
+                ),
                 arguments.indices.contains(index + 1),
                 let operation = ClosedLidPrivilegedHelper.Operation(rawValue: arguments[index + 1]) else
             {
@@ -754,6 +756,12 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
                 }
             }
             let result = try fake.run(executablePath: executablePath, arguments: arguments)
+            if operation == .begin, result.exitCode == 0, let journalToClear {
+                try? FileManager.default.createDirectory(
+                    at: journalToClear.deletingLastPathComponent(), withIntermediateDirectories: true
+                )
+                try? Data("pending\n".utf8).write(to: journalToClear)
+            }
             if operation == .restore, result.exitCode == 0, let journalToClear {
                 try? FileManager.default.removeItem(at: journalToClear)
             }
@@ -817,7 +825,9 @@ private final class RelaunchLockedExecutor: ShellCommandExecuting, @unchecked Se
         }
         guard
             executablePath == "/usr/bin/sudo",
-            let marker = arguments.firstIndex(of: ClosedLidPrivilegedHelper.executablePath),
+            let marker = arguments.firstIndex(
+                of: ClosedLidPrivilegedHelper.helperPath(forUser: getuid())
+            ),
             arguments.indices.contains(marker + 1),
             let operation = ClosedLidPrivilegedHelper.Operation(rawValue: arguments[marker + 1]) else
         {
@@ -828,6 +838,17 @@ private final class RelaunchLockedExecutor: ShellCommandExecuting, @unchecked Se
         }
         condition.lock()
         defer { condition.unlock() }
+        if operation == .begin {
+            do {
+                try FileManager.default.createDirectory(
+                    at: journal.deletingLastPathComponent(), withIntermediateDirectories: true
+                )
+                try Data("pending\n".utf8).write(to: journal)
+                return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
+            } catch {
+                return ShellCommandResult(exitCode: 1, stdout: "", stderr: "begin failed")
+            }
+        }
         if operation == .apply {
             _applyCount += 1
             if _applyCount == 1 {

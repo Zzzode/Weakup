@@ -27,11 +27,12 @@ struct ClosedLidPrivilegedHelperTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         let harness = Harness(
             root: root,
-            journal: root.appendingPathComponent("recovery"),
+            journal: root.appendingPathComponent("state", isDirectory: true)
+                .appendingPathComponent("recovery", isDirectory: false),
             lock: root.appendingPathComponent("lock"),
             helper: root.appendingPathComponent("closed-lid-helper"),
             pmset: root.appendingPathComponent("fake-pmset"),
-            stateFile: root.appendingPathComponent("state"),
+            stateFile: root.appendingPathComponent("pmset-state"),
             logFile: root.appendingPathComponent("log"),
             startedFile: root.appendingPathComponent("started"),
             holdFile: root.appendingPathComponent("hold"),
@@ -99,6 +100,9 @@ struct ClosedLidPrivilegedHelperTests {
     }
 
     private func writeJournal(_ harness: Harness) throws {
+        let directory = harness.journal.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
         try Data("restore pending\n".utf8).write(to: harness.journal, options: .atomic)
     }
 
@@ -122,17 +126,29 @@ struct ClosedLidPrivilegedHelperTests {
         }
     }
 
-    private func makeHelperProcess(_ operation: ClosedLidPrivilegedHelper.Operation, on harness: Harness) -> Process {
+    private func makeHelperProcess(
+        _ operation: ClosedLidPrivilegedHelper.Operation,
+        on harness: Harness,
+        userID: String = "501"
+    )
+        -> Process
+    {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = [harness.helper.path, operation.rawValue, "501"]
+        process.arguments = [harness.helper.path, operation.rawValue, userID]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         return process
     }
 
-    private func run(_ operation: ClosedLidPrivilegedHelper.Operation, on harness: Harness) throws -> Int32 {
-        let process = makeHelperProcess(operation, on: harness)
+    private func run(
+        _ operation: ClosedLidPrivilegedHelper.Operation,
+        on harness: Harness,
+        userID: String = "501"
+    ) throws
+        -> Int32
+    {
+        let process = makeHelperProcess(operation, on: harness, userID: userID)
         try process.run()
         process.waitUntilExit()
         return process.terminationStatus
@@ -285,5 +301,78 @@ struct ClosedLidPrivilegedHelperTests {
         #expect(try run(.apply, on: harness) == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
         #expect(try !state(harness))
         #expect(try log(harness) == ["restore"])
+    }
+
+    @Test
+    func `Begin creates the root-side state directory and journal before apply`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
+
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
+        let attributes = try FileManager.default.attributesOfItem(
+            atPath: harness.journal.deletingLastPathComponent().path
+        )
+        #expect(attributes[.posixPermissions] as? Int == 0o755)
+        #expect(try run(.apply, on: harness) == 0)
+        #expect(try state(harness))
+        #expect(try log(harness) == ["apply"])
+    }
+
+    @Test
+    func `A helper only accepts the UID embedded in that user's script`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+
+        #expect(try run(.begin, on: harness, userID: "502")
+            == ClosedLidPrivilegedHelper.ExitCode.invalidInvocation.rawValue)
+        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
+        #expect(try run(.apply, on: harness, userID: "502")
+            == ClosedLidPrivilegedHelper.ExitCode.invalidInvocation.rawValue)
+        #expect(try log(harness).isEmpty)
+        #expect(try !state(harness))
+    }
+
+    @Test
+    func `A symlinked state parent cannot redirect helper journal creation or deletion`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        let victim = harness.root.appendingPathComponent("unrelated", isDirectory: true)
+        try FileManager.default.createDirectory(at: victim, withIntermediateDirectories: true)
+        let victimFile = victim.appendingPathComponent("recovery")
+        try Data("unrelated file".utf8).write(to: victimFile)
+        try FileManager.default.createSymbolicLink(
+            at: harness.journal.deletingLastPathComponent(), withDestinationURL: victim
+        )
+        try setState(harness, false)
+
+        #expect(try run(.restore, on: harness)
+            == ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue)
+        #expect(try String(contentsOf: victimFile, encoding: .utf8) == "unrelated file")
+        #expect(try run(.begin, on: harness)
+            == ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue)
+        #expect(try String(contentsOf: victimFile, encoding: .utf8) == "unrelated file")
+    }
+
+    @Test
+    func `Helper, rule and state paths are distinct per UID and outside the user's home`() {
+        let firstHelper = ClosedLidPrivilegedHelper.helperPath(forUser: 501)
+        let secondHelper = ClosedLidPrivilegedHelper.helperPath(forUser: 502)
+        #expect(firstHelper != secondHelper)
+        #expect(firstHelper.hasSuffix("-501"))
+        #expect(secondHelper.hasSuffix("-502"))
+        #expect(ClosedLidPrivilegedHelper.stateDirectory(forUser: 501)
+            != ClosedLidPrivilegedHelper.stateDirectory(forUser: 502))
+        #expect(ClosedLidPrivilegedHelper.recoveryJournal(forUser: 501).path
+            .hasPrefix("/Library/PrivilegedHelperTools/"))
+        #expect(!ClosedLidPrivilegedHelper.recoveryJournal(forUser: 501).path.contains(NSHomeDirectory()))
+
+        let firstRule = ClosedLidSleepManager.sudoersRule(userID: 501)
+        let secondRule = ClosedLidSleepManager.sudoersRule(userID: 502)
+        #expect(firstRule.contains(firstHelper))
+        #expect(!firstRule.contains(secondHelper))
+        #expect(secondRule.contains(secondHelper))
+        #expect(!secondRule.contains(firstHelper))
     }
 }

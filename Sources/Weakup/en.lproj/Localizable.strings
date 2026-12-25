@@ -182,7 +182,6 @@
 "closed_lid_detail_rule_not_removed" = "The permission check still succeeds after removal. Another policy may allow the helper.";
 "closed_lid_detail_no_pending_request" = "The closed-lid operation was cancelled because its recovery request is no longer pending.";
 "closed_lid_detail_marker_not_removed" = "Normal sleep was restored, but Weakup could not remove its recovery marker. Try restoring again.";
-"closed_lid_detail_marker_not_created" = "Weakup could not create its recovery marker: %@";
 "closed_lid_detail_lock_unavailable" = "Weakup could not acquire the lock that coordinates sleep changes. Try again.";
 "closed_lid_detail_helper_rejected" = "The closed-lid helper could not complete the request.";
 "closed_lid_detail_launch_failed" = "Weakup could not start the command: %@";

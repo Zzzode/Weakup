@@ -182,7 +182,6 @@
 "closed_lid_detail_rule_not_removed" = "제거 후에도 권한 확인이 계속 성공합니다. 다른 정책이 도우미 실행을 허용했을 수 있습니다.";
 "closed_lid_detail_no_pending_request" = "복구 요청이 더 이상 대기 중이 아니어서 덮개 작업을 취소했습니다.";
 "closed_lid_detail_marker_not_removed" = "일반 잠자기는 복원되었지만 Weakup이 복구 표시를 제거하지 못했습니다. 다시 복원해 보세요.";
-"closed_lid_detail_marker_not_created" = "Weakup이 복구 표시를 만들지 못했습니다: %@";
 "closed_lid_detail_lock_unavailable" = "잠자기 변경을 조정하는 잠금을 가져올 수 없습니다. 다시 시도하세요.";
 "closed_lid_detail_helper_rejected" = "덮개 도우미가 요청을 완료하지 못했습니다.";
 "closed_lid_detail_launch_failed" = "Weakup이 명령을 시작하지 못했습니다: %@";

@@ -182,7 +182,6 @@
 "closed_lid_detail_rule_not_removed" = "移除后权限检查仍然通过。可能有其他策略允许运行该辅助工具。";
 "closed_lid_detail_no_pending_request" = "该合盖操作已取消，因为对应的恢复请求已不再等待处理。";
 "closed_lid_detail_marker_not_removed" = "已恢复正常睡眠，但 Weakup 无法移除恢复标记。请再次尝试恢复。";
-"closed_lid_detail_marker_not_created" = "Weakup 无法创建恢复标记：%@";
 "closed_lid_detail_lock_unavailable" = "Weakup 无法获取用于协调睡眠更改的锁。请重试。";
 "closed_lid_detail_helper_rejected" = "合盖辅助工具无法完成请求。";
 "closed_lid_detail_launch_failed" = "Weakup 无法启动命令：%@";

@@ -32,7 +32,7 @@ struct ClosedLidAuthorizationScriptTests {
             sudoersDirectory: sudoersDirectory,
             sudoersPath: sudoersDirectory.appendingPathComponent("weakup-disablesleep-501"),
             helperDirectory: helperDirectory,
-            helperPath: helperDirectory.appendingPathComponent("com.weakup.closed-lid-helper"),
+            helperPath: helperDirectory.appendingPathComponent("com.weakup.closed-lid-helper-501"),
             journalPath: root.appendingPathComponent("closed-lid-recovery"),
             owner: owner
         )
@@ -105,12 +105,12 @@ struct ClosedLidAuthorizationScriptTests {
         let first = try run(script)
         #expect(first.exitCode == 0, "Unexpected installer output: \(first.stdout)")
         #expect(try String(contentsOf: harness.sudoersPath, encoding: .utf8)
-            == ClosedLidSleepManager.sudoersRule(userID: 501))
+            == ClosedLidSleepManager.sudoersRule(userID: 501, helperPath: harness.helperPath.path))
         #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == expectedHelper(harness))
         #expect(try mode(harness.sudoersPath) == 0o440)
         #expect(try mode(harness.helperPath) == 0o755)
         #expect(try visibleNames(in: harness.sudoersDirectory) == ["weakup-disablesleep-501"])
-        #expect(try visibleNames(in: harness.helperDirectory) == ["com.weakup.closed-lid-helper"])
+        #expect(try visibleNames(in: harness.helperDirectory) == ["com.weakup.closed-lid-helper-501"])
 
         // An older managed rule may have different contents and permissions.
         let oldRule = """
@@ -135,13 +135,13 @@ struct ClosedLidAuthorizationScriptTests {
         #expect(try mode(harness.sudoersPath) == 0o644)
         #expect(try mode(harness.helperPath) == 0o700)
         #expect(try visibleNames(in: harness.sudoersDirectory) == ["weakup-disablesleep-501"])
-        #expect(try visibleNames(in: harness.helperDirectory) == ["com.weakup.closed-lid-helper"])
+        #expect(try visibleNames(in: harness.helperDirectory) == ["com.weakup.closed-lid-helper-501"])
 
         // A valid upgrade repairs both files and their permissions.
         let upgraded = try run(installScript(harness, validation: "/usr/bin/true"))
         #expect(upgraded.exitCode == 0, "Unexpected upgrade output: \(upgraded.stdout)")
         #expect(try String(contentsOf: harness.sudoersPath, encoding: .utf8)
-            == ClosedLidSleepManager.sudoersRule(userID: 501))
+            == ClosedLidSleepManager.sudoersRule(userID: 501, helperPath: harness.helperPath.path))
         #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == expectedHelper(harness))
         #expect(try mode(harness.sudoersPath) == 0o440)
         #expect(try mode(harness.helperPath) == 0o755)
@@ -178,27 +178,35 @@ struct ClosedLidAuthorizationScriptTests {
     }
 
     @Test
-    func `Remove deletes only this user's rule and retains the shared helper`() throws {
+    func `Remove deletes only this user's rule and helper`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }
-        try Data("shared helper script".utf8).write(to: harness.helperPath)
-        try Data(ClosedLidSleepManager.sudoersRule(userID: 501).utf8).write(to: harness.sudoersPath)
+        let otherHelper = harness.helperDirectory.appendingPathComponent("com.weakup.closed-lid-helper-502")
+        try Data("user 501 helper script".utf8).write(to: harness.helperPath)
+        try Data("user 502 helper script".utf8).write(to: otherHelper)
+        try Data(ClosedLidSleepManager.sudoersRule(userID: 501, helperPath: harness.helperPath.path).utf8)
+            .write(to: harness.sudoersPath)
 
         let removed = try run(removeScript(harness))
         #expect(removed.exitCode == 0, "Unexpected removal output: \(removed.stdout)")
         #expect(!FileManager.default.fileExists(atPath: harness.sudoersPath.path))
-        #expect(FileManager.default.fileExists(atPath: harness.helperPath.path))
-        #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == "shared helper script")
+        #expect(!FileManager.default.fileExists(atPath: harness.helperPath.path))
+        #expect(FileManager.default.fileExists(atPath: otherHelper.path))
+        #expect(try String(contentsOf: otherHelper, encoding: .utf8) == "user 502 helper script")
 
         let repeated = try run(removeScript(harness))
         #expect(repeated.exitCode == 0)
-        #expect(FileManager.default.fileExists(atPath: harness.helperPath.path))
+        #expect(FileManager.default.fileExists(atPath: otherHelper.path))
 
         let foreign = "# Someone else's rule\n"
         try Data(foreign.utf8).write(to: harness.sudoersPath)
         let refused = try run(removeScript(harness))
         #expect(refused.exitCode != 0)
         #expect(try String(contentsOf: harness.sudoersPath, encoding: .utf8) == foreign)
+        #expect(FileManager.default.fileExists(atPath: otherHelper.path))
+        try Data("new user 501 helper".utf8).write(to: harness.helperPath)
+        let refusedAgain = try run(removeScript(harness))
+        #expect(refusedAgain.exitCode != 0)
         #expect(FileManager.default.fileExists(atPath: harness.helperPath.path))
     }
 
@@ -221,5 +229,30 @@ struct ClosedLidAuthorizationScriptTests {
             process.waitUntilExit()
             #expect(process.terminationStatus == 0)
         }
+    }
+
+    @Test
+    func `Installing another user's helper does not overwrite the first user's script or rule`() throws {
+        let first = try makeHarness()
+        defer { clean(first) }
+        let second = Harness(
+            root: first.root,
+            sudoersDirectory: first.sudoersDirectory,
+            sudoersPath: first.sudoersDirectory.appendingPathComponent("weakup-disablesleep-502"),
+            helperDirectory: first.helperDirectory,
+            helperPath: first.helperDirectory.appendingPathComponent("com.weakup.closed-lid-helper-502"),
+            journalPath: first.root.appendingPathComponent("closed-lid-recovery-502"),
+            owner: first.owner
+        )
+        let firstRule = try run(installScript(first, validation: "/usr/bin/true"))
+        let secondRule = try run(installScript(second, validation: "/usr/bin/true"))
+        #expect(firstRule.exitCode == 0)
+        #expect(secondRule.exitCode == 0)
+        #expect(try String(contentsOf: first.helperPath, encoding: .utf8) == expectedHelper(first))
+        #expect(try String(contentsOf: second.helperPath, encoding: .utf8) == expectedHelper(second))
+        #expect(FileManager.default.fileExists(atPath: first.sudoersPath.path))
+        #expect(FileManager.default.fileExists(atPath: second.sudoersPath.path))
+        #expect(try mode(first.helperPath) == 0o755)
+        #expect(try mode(second.helperPath) == 0o755)
     }
 }

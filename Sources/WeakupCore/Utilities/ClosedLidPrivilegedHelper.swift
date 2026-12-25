@@ -15,9 +15,20 @@ public enum SleepDisabledState: Equatable, Sendable {
 /// installation script; it never copies an executable from a user-writable app
 /// path.
 public enum ClosedLidPrivilegedHelper {
-    /// The installed helper script. It is root-owned and executable, but not
-    /// writable by the invoking user.
-    public static let executablePath = "/Library/PrivilegedHelperTools/com.weakup.closed-lid-helper"
+    /// The installed helper script for one user. Each user gets a separate
+    /// path so installing or updating another user's helper cannot change the
+    /// UID and journal compiled into an existing authorization.
+    static func helperPath(forUser userID: uid_t = getuid()) -> String {
+        "/Library/PrivilegedHelperTools/com.weakup.closed-lid-helper-\(userID)"
+    }
+
+    /// Root-owned per-user state directory beneath the protected helper
+    /// directory. Neither the directory nor its journal is writable by the
+    /// invoking user, so root cleanup cannot follow a user-controlled parent
+    /// symlink into an unrelated directory.
+    static func stateDirectory(forUser userID: uid_t = getuid()) -> String {
+        "/Library/PrivilegedHelperTools/.weakup-closed-lid-state-\(userID)"
+    }
 
     /// A persistent lock path shared by every user of the helper. The helper
     /// must not unlink it: unlinking a held lock allows a waiter to lock a new
@@ -34,38 +45,40 @@ public enum ClosedLidPrivilegedHelper {
     }
 
     enum Operation: String, CaseIterable, Sendable {
+        case begin
         case apply
         case restore
     }
 
     /// The journal location must agree with `ClosedLidSleepManager`'s default
     /// path. The UID is fixed by the per-user sudoers rule, not user input.
-    static func recoveryJournal(forUser userID: uid_t) -> URL? {
-        guard let passwd = getpwuid(userID), let directory = passwd.pointee.pw_dir else {
-            return nil
-        }
-        return URL(fileURLWithPath: String(cString: directory)).appendingPathComponent(
-            "Library/Application Support/Weakup/closed-lid-recovery", isDirectory: false
-        )
+    static func recoveryJournal(forUser userID: uid_t = getuid()) -> URL {
+        URL(fileURLWithPath: stateDirectory(forUser: userID), isDirectory: true)
+            .appendingPathComponent("recovery", isDirectory: false)
     }
 
-    /// The content the administrator installs at `executablePath`.
+    /// The content the administrator installs at the per-user helper path.
     ///
     /// Paths are fixed at installation time. The command paths other than
     /// `pmsetPath` are internal test seams; production uses the system paths.
     nonisolated static func scriptSource(
         userID: uid_t,
-        journalPath: String,
+        journalPath: String? = nil,
         lockPath: String = lockPath,
-        helperPath: String = executablePath,
+        helperPath: String? = nil,
         pmsetPath: String = "/usr/bin/pmset"
     )
         -> String
     {
+        let resolvedJournal = journalPath ?? recoveryJournal(forUser: userID).path
+        let resolvedHelper = helperPath ?? Self.helperPath(forUser: userID)
         let expectedUID = shellLiteral(String(userID))
-        let journal = shellLiteral(journalPath)
+        let journal = shellLiteral(resolvedJournal)
+        let stateDirectory = shellLiteral(
+            URL(fileURLWithPath: resolvedJournal).deletingLastPathComponent().path
+        )
         let lockFile = shellLiteral(lockPath)
-        let helper = shellLiteral(helperPath)
+        let helper = shellLiteral(resolvedHelper)
         let pmset = shellLiteral(pmsetPath)
         return #"""
         #!/bin/sh
@@ -74,6 +87,7 @@ public enum ClosedLidPrivilegedHelper {
 
         EXPECTED_UID=\#(expectedUID)
         JOURNAL_PATH=\#(journal)
+        STATE_DIR=\#(stateDirectory)
         LOCK_PATH=\#(lockFile)
         HELPER_PATH=\#(helper)
         PMSET_PATH=\#(pmset)
@@ -83,7 +97,8 @@ public enum ClosedLidPrivilegedHelper {
         MODE="$1"
         USER_ARG="$2"
         case "$MODE" in
-            apply|restore) ;;
+            apply|begin|restore) ;;
+            locked:begin) MODE=begin; LOCKED=1 ;;
             locked:apply) MODE=apply; LOCKED=1 ;;
             locked:restore) MODE=restore; LOCKED=1 ;;
             *) exit 64 ;;
@@ -92,6 +107,18 @@ public enum ClosedLidPrivilegedHelper {
 
         if [ "$LOCKED" -eq 0 ]; then
             exec /usr/bin/lockf -k "$LOCK_PATH" /bin/sh "$HELPER_PATH" "locked:$MODE" "$USER_ARG"
+        fi
+        if [ -L "$STATE_DIR" ]; then exit 69; fi
+        if [ "$MODE" = "begin" ]; then
+            if [ -e "$STATE_DIR" ] && [ ! -d "$STATE_DIR" ]; then exit 69; fi
+            if [ ! -d "$STATE_DIR" ]; then
+                /bin/mkdir -m 0755 "$STATE_DIR" || exit 69
+                /bin/chmod 0755 "$STATE_DIR" || exit 69
+            fi
+            if [ -L "$JOURNAL_PATH" ]; then exit 69; fi
+            if [ -e "$JOURNAL_PATH" ] && [ ! -f "$JOURNAL_PATH" ]; then exit 69; fi
+            : > "$JOURNAL_PATH" || exit 69
+            exit 0
         fi
 
         read_state() {

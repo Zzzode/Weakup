@@ -13,21 +13,20 @@ struct ClosedLidLocalizationTests {
         "closed_lid_detail_rule_not_removed",
         "closed_lid_detail_no_pending_request",
         "closed_lid_detail_marker_not_removed",
-        "closed_lid_detail_marker_not_created",
         "closed_lid_detail_lock_unavailable",
         "closed_lid_detail_helper_rejected",
         "closed_lid_detail_launch_failed",
         "closed_lid_detail_exit_status"
     ]
 
-    @Test("Every app-authored closed-lid failure has eight localized resources")
-    func everyDetailHasTranslations() throws {
+    @Test
+    func `Every app-authored closed-lid failure has eight localized resources`() throws {
         let english = try strings(for: .english)
         #expect(Set(english.keys).isSuperset(of: detailKeys))
-        let exitStatus = String(format: try #require(english["closed_lid_detail_exit_status"]), 42)
+        let exitStatus = try String(format: #require(english["closed_lid_detail_exit_status"]), 42)
         #expect(exitStatus.contains("42"))
-        let launchFailure = String(
-            format: try #require(english["closed_lid_detail_launch_failed"]),
+        let launchFailure = try String(
+            format: #require(english["closed_lid_detail_launch_failed"]),
             "permission denied"
         )
         #expect(launchFailure.contains("permission denied"))
@@ -53,13 +52,12 @@ struct ClosedLidLocalizationTests {
         return try #require(propertyList as? [String: String])
     }
 
-    @Test("Failure detail accessor has text for every reason and preserves external diagnostics")
-    func detailAccessorHandlesEveryReason() {
+    @Test
+    func `Failure detail accessor has text for every reason and preserves external diagnostics`() {
         let reasons: [ClosedLidFailureDetail] = [
             .missingSleepSetting, .sleepSettingNotConfirmed, .sleepSettingStillDisabled,
             .ruleNotVerified, .ruleNotRemoved, .operationNoLongerPending,
-            .recoveryMarkerNotRemoved, .recoveryMarkerNotCreated("disk full"),
-            .lockUnavailable, .helperRejectedRequest,
+            .recoveryMarkerNotRemoved, .lockUnavailable, .helperRejectedRequest,
             .commandOutput("raw output"), .launchFailed("raw launch error"), .exitStatus(42)
         ]
         for reason in reasons {

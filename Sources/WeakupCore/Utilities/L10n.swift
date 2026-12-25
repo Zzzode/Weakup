@@ -766,8 +766,6 @@ extension L10n {
             string(forKey: "closed_lid_detail_no_pending_request")
         case .recoveryMarkerNotRemoved:
             string(forKey: "closed_lid_detail_marker_not_removed")
-        case let .recoveryMarkerNotCreated(message):
-            String(format: string(forKey: "closed_lid_detail_marker_not_created"), message)
         case .lockUnavailable:
             string(forKey: "closed_lid_detail_lock_unavailable")
         case .helperRejectedRequest:
