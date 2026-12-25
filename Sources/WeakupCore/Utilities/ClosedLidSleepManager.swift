@@ -46,8 +46,17 @@ public protocol ShellCommandExecuting: Sendable {
     /// Runs an executable directly (never through a shell).
     func run(executablePath: String, arguments: [String]) throws -> ShellCommandResult
 
+    /// Runs an executable with optional standard input.
+    func run(executablePath: String, arguments: [String], standardInput: String?) throws -> ShellCommandResult
+
     /// Runs a shell script as an administrator using the system authorization dialog.
     func runAsAdministrator(shellScript: String, prompt: String) throws -> ShellCommandResult
+}
+
+extension ShellCommandExecuting {
+    public func run(executablePath: String, arguments: [String], standardInput: String?) throws -> ShellCommandResult {
+        try run(executablePath: executablePath, arguments: arguments)
+    }
 }
 
 /// Runs commands with `Process`, capturing stdout and stderr in temporary files.
@@ -62,6 +71,10 @@ public struct ProcessShellCommandExecutor: ShellCommandExecuting {
 
     public func run(executablePath: String, arguments: [String]) throws -> ShellCommandResult {
         try Self.execute(executablePath: executablePath, arguments: arguments)
+    }
+
+    public func run(executablePath: String, arguments: [String], standardInput: String?) throws -> ShellCommandResult {
+        try Self.execute(executablePath: executablePath, arguments: arguments, standardInput: standardInput)
     }
 
     /// Runs a shell script as root via `osascript`'s native authorization dialog.
@@ -87,16 +100,26 @@ public struct ProcessShellCommandExecutor: ShellCommandExecuting {
         return "\"\(escaped)\""
     }
 
-    private static func execute(executablePath: String, arguments: [String]) throws -> ShellCommandResult {
+    private static func execute(
+        executablePath: String,
+        arguments: [String],
+        standardInput: String? = nil
+    ) throws
+        -> ShellCommandResult
+    {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("weakup-command-\(UUID().uuidString)", isDirectory: true)
         let stdoutURL = directory.appendingPathComponent("stdout")
         let stderrURL = directory.appendingPathComponent("stderr")
+        let stdinURL = directory.appendingPathComponent("stdin")
 
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try Data().write(to: stdoutURL)
             try Data().write(to: stderrURL)
+            if let standardInput {
+                try Data(standardInput.utf8).write(to: stdinURL)
+            }
         } catch {
             throw ShellCommandExecutionError.failedToLaunch(error.localizedDescription)
         }
@@ -105,15 +128,17 @@ public struct ProcessShellCommandExecutor: ShellCommandExecuting {
         do {
             let stdoutHandle = try FileHandle(forWritingTo: stdoutURL)
             let stderrHandle = try FileHandle(forWritingTo: stderrURL)
+            let inputHandle = try standardInput.map { _ in try FileHandle(forReadingFrom: stdinURL) }
             defer {
                 try? stdoutHandle.close()
                 try? stderrHandle.close()
+                try? inputHandle?.close()
             }
 
             let process = Process()
             process.executableURL = URL(fileURLWithPath: executablePath)
             process.arguments = arguments
-            process.standardInput = FileHandle.nullDevice
+            process.standardInput = inputHandle ?? FileHandle.nullDevice
             process.standardOutput = stdoutHandle
             process.standardError = stderrHandle
 
@@ -232,6 +257,8 @@ public final class ClosedLidSleepManager: ObservableObject {
     private let executor: ShellCommandExecuting
     private let defaults: UserDefaults
     private let recoveryJournal: URL?
+    private let sessionToken: String
+    private var activeSessionToken: String?
     private var needsStartupRecovery: Bool
     private var operationTail: Task<Void, Never>?
     private var operationCount = 0
@@ -263,14 +290,18 @@ public final class ClosedLidSleepManager: ObservableObject {
     init(
         executor: ShellCommandExecuting,
         defaults: UserDefaults,
-        recoveryJournal: URL? = nil
+        recoveryJournal: URL? = nil,
+        sessionToken: String = UUID().uuidString.lowercased()
     ) {
         self.executor = executor
         self.defaults = defaults
         self.recoveryJournal = recoveryJournal
+        self.sessionToken = sessionToken
         self.isEnabled = defaults.bool(forKey: UserDefaultsKeys.closedLidSleepEnabled)
         let pending = defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
             || (recoveryJournal.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
+        let existingToken = recoveryJournal.flatMap { Self.readSessionToken(from: $0) }
+        self.activeSessionToken = pending ? (existingToken ?? sessionToken) : nil
         self.needsStartupRecovery = pending
         self.hasPendingRestore = pending
     }
@@ -640,6 +671,7 @@ public final class ClosedLidSleepManager: ObservableObject {
                 defaults.set(false, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
                 hasPendingRestore = false
                 needsStartupRecovery = false
+                activeSessionToken = nil
                 isApplied = true
                 lastError = nil
                 Logger.info("SleepDisabled is already enabled outside Weakup; ownership not claimed", category: .power)
@@ -685,7 +717,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         do {
             if interactive {
                 result = try await runAsAdministrator(
-                    Self.interactiveRestoreScript(),
+                    Self.interactiveRestoreScript(sessionToken: activeSessionToken ?? sessionToken),
                     prompt: L10n.shared.closedLidRetryRestore
                 )
             } else {
@@ -722,6 +754,7 @@ public final class ClosedLidSleepManager: ObservableObject {
 
     private func recordPendingRestore() async -> Bool {
         let wasPending = hasPendingRestore
+        activeSessionToken = sessionToken
         defaults.set(true, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
         hasPendingRestore = true
         do {
@@ -753,6 +786,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         defaults.set(false, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
         hasPendingRestore = false
         needsStartupRecovery = false
+        activeSessionToken = nil
     }
 
     private func finishRestore() -> Bool {
@@ -766,6 +800,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         defaults.set(false, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
         hasPendingRestore = false
         needsStartupRecovery = false
+        activeSessionToken = nil
         isApplied = false
         lastError = nil
         Logger.info("Closed-lid sleep prevention restored normal sleep", category: .power)
@@ -774,10 +809,16 @@ public final class ClosedLidSleepManager: ObservableObject {
 
     // MARK: Commands
 
-    private func run(_ executable: String, arguments: [String]) async throws -> ShellCommandResult {
+    private func run(
+        _ executable: String,
+        arguments: [String],
+        standardInput: String? = nil
+    ) async throws
+        -> ShellCommandResult
+    {
         let executor = executor
         return try await Task.detached(priority: .userInitiated) {
-            try executor.run(executablePath: executable, arguments: arguments)
+            try executor.run(executablePath: executable, arguments: arguments, standardInput: standardInput)
         }.value
     }
 
@@ -796,7 +837,12 @@ public final class ClosedLidSleepManager: ObservableObject {
     ) async throws
         -> ShellCommandResult
     {
-        try await run(Self.sudoPath, arguments: ["-n", "-k", "-u", "root"] + Self.helperArguments(for: operation))
+        let input = operation == .probe ? nil : (activeSessionToken ?? sessionToken) + "\n"
+        return try await run(
+            Self.sudoPath,
+            arguments: ["-n", "-k", "-u", "root"] + Self.helperArguments(for: operation),
+            standardInput: input
+        )
     }
 
     private func readSleepDisabled() async -> SleepDisabledState {
@@ -1007,7 +1053,8 @@ public final class ClosedLidSleepManager: ObservableObject {
         userID: uid_t = getuid(),
         journalPath: String? = nil,
         helperPath: String? = nil,
-        helperOwner: String = "root:wheel"
+        helperOwner: String = "root:wheel",
+        sessionToken: String = "0000000000000000"
     )
         -> String
     {
@@ -1039,7 +1086,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         /usr/sbin/chown "$OWNER" "$HELPER_FILE"
         /bin/chmod 0755 "$HELPER_FILE"
         /bin/mv -f "$HELPER_FILE" "$HELPER"
-        "$HELPER" release \(userID)
+        /usr/bin/printf '%s\n' \(shellLiteral(sessionToken)) | "$HELPER" release \(userID)
         """
     }
 
@@ -1048,6 +1095,16 @@ public final class ClosedLidSleepManager: ObservableObject {
     private static func detail(from result: ShellCommandResult) -> ClosedLidFailureDetail {
         let text = clipped(result.errorOrOutput)
         return text.isEmpty ? .exitStatus(result.exitCode) : .commandOutput(text)
+    }
+
+    nonisolated private static func readSessionToken(from url: URL) -> String? {
+        guard let contents = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let lines = contents.split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count >= 2 else { return nil }
+        let token = String(lines[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-")
+        guard token.count >= 16, token.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
+        return token
     }
 
     private static func helperDetail(from result: ShellCommandResult) -> ClosedLidFailureDetail {

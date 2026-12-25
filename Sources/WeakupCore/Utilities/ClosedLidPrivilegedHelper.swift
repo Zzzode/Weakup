@@ -130,6 +130,13 @@ public enum ClosedLidPrivilegedHelper {
         fi
         if [ -L "$STATE_DIR" ] || [ -L "$SESSIONS_DIR" ] || [ -L "$OWNER_PATH" ]; then exit 69; fi
 
+        SESSION_TOKEN=''
+        if ! IFS= read -r SESSION_TOKEN; then exit 64; fi
+        case "$SESSION_TOKEN" in
+            ''|*[!A-Za-z0-9-]*) exit 64 ;;
+        esac
+        if [ "${#SESSION_TOKEN}" -lt 16 ]; then exit 64; fi
+
         ensure_state_dirs() {
             if [ -e "$STATE_DIR" ] && [ ! -d "$STATE_DIR" ]; then exit 69; fi
             if [ ! -d "$STATE_DIR" ]; then
@@ -227,10 +234,11 @@ public enum ClosedLidPrivilegedHelper {
         write_record_atomically() {
             VALUE="$1"
             TEMP=$(/usr/bin/mktemp "$SESSIONS_DIR/.session.XXXXXX") || return 69
-            if ! /usr/bin/printf '%s\n' "$VALUE" > "$TEMP"; then
+            if ! /usr/bin/printf '%s\n%s\n' "$VALUE" "$SESSION_TOKEN" > "$TEMP"; then
                 /bin/rm -f "$TEMP"
                 return 69
             fi
+            /bin/chmod 0644 "$TEMP" || { /bin/rm -f "$TEMP"; return 69; }
             if ! /bin/mv -f "$TEMP" "$JOURNAL_PATH"; then
                 /bin/rm -f "$TEMP"
                 return 69
@@ -247,10 +255,11 @@ public enum ClosedLidPrivilegedHelper {
             STATUS=''
             if [ -f "$JOURNAL_PATH" ]; then
                 if ! STATUS=$(/usr/bin/head -n 1 "$JOURNAL_PATH"); then exit 69; fi
+                if ! FILE_TOKEN=$(/usr/bin/sed -n '2p' "$JOURNAL_PATH"); then exit 69; fi
+                if [ "$FILE_TOKEN" != "$SESSION_TOKEN" ]; then exit 66; fi
+                if [ "$STATUS" = "active" ]; then exit 0; fi
             fi
-            if [ "$STATUS" != "active" ]; then
-                write_record_atomically intent || exit 69
-            fi
+            write_record_atomically intent || exit 69
             exit 0
         fi
 
@@ -263,6 +272,8 @@ public enum ClosedLidPrivilegedHelper {
 
         if [ "$MODE" = "acquire" ]; then
             if [ -L "$JOURNAL_PATH" ] || [ ! -f "$JOURNAL_PATH" ]; then exit 66; fi
+            if ! FILE_TOKEN=$(/usr/bin/sed -n '2p' "$JOURNAL_PATH"); then exit 69; fi
+            if [ "$FILE_TOKEN" != "$SESSION_TOKEN" ]; then exit 66; fi
             if ! STATE=$(read_state); then exit 67; fi
             if [ "$STATE" = "enabled" ]; then
                 if [ -f "$OWNER_PATH" ]; then
@@ -294,6 +305,8 @@ public enum ClosedLidPrivilegedHelper {
         if [ ! -e "$JOURNAL_PATH" ]; then exit 0; fi
         if [ ! -f "$JOURNAL_PATH" ]; then exit 69; fi
         if ! STATUS=$(/usr/bin/head -n 1 "$JOURNAL_PATH"); then exit 69; fi
+        if ! FILE_TOKEN=$(/usr/bin/sed -n '2p' "$JOURNAL_PATH"); then exit 69; fi
+        if [ "$FILE_TOKEN" != "$SESSION_TOKEN" ]; then exit 0; fi
         if [ "$STATUS" != "active" ]; then
             /bin/rm -f "$JOURNAL_PATH" || exit 69
             exit 0

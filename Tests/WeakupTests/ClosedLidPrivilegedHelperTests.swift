@@ -4,6 +4,8 @@ import Testing
 
 @Suite("Closed-Lid Privileged Helper Tests", .serialized)
 struct ClosedLidPrivilegedHelperTests {
+    private let defaultSessionToken = "test-session-token-0001"
+
     private struct Harness {
         let root: URL
         let journal: URL
@@ -158,8 +160,18 @@ struct ClosedLidPrivilegedHelperTests {
     private func leaseStatus(_ harness: Harness, userID: UInt32 = 501) throws -> String? {
         let url = harness.journal.deletingLastPathComponent().appendingPathComponent(String(userID))
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return try String(contentsOf: url, encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let contents = try String(contentsOf: url, encoding: .utf8)
+        return contents.split(separator: "\n", omittingEmptySubsequences: false)
+            .first.map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    private func leaseToken(_ harness: Harness, userID: UInt32 = 501) throws -> String? {
+        let url = harness.journal.deletingLastPathComponent().appendingPathComponent(String(userID))
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let contents = try String(contentsOf: url, encoding: .utf8)
+        let lines = contents.split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count >= 2 else { return nil }
+        return String(lines[1]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func makeHelperProcess(
@@ -186,16 +198,30 @@ struct ClosedLidPrivilegedHelperTests {
         _ operation: ClosedLidPrivilegedHelper.Operation,
         on harness: Harness,
         userID: UInt32 = 501,
-        argumentUserID: UInt32? = nil
+        argumentUserID: UInt32? = nil,
+        token: String? = nil
     ) throws
         -> Int32
     {
         let process = makeHelperProcess(
             operation, on: harness, userID: userID, argumentUserID: argumentUserID
         )
-        try process.run()
+        try launch(process, token: operation == .probe ? nil : (token ?? defaultSessionToken))
         process.waitUntilExit()
         return process.terminationStatus
+    }
+
+    private func launch(_ process: Process, token: String?) throws {
+        if let token {
+            let pipe = Pipe()
+            process.standardInput = pipe
+            try process.run()
+            try? pipe.fileHandleForWriting.write(contentsOf: Data((token + "\n").utf8))
+            try? pipe.fileHandleForWriting.close()
+        } else {
+            process.standardInput = FileHandle.nullDevice
+            try process.run()
+        }
     }
 
     private func waitForExit(_ process: Process, timeout: TimeInterval = 3) async -> Bool {
@@ -366,6 +392,36 @@ struct ClosedLidPrivilegedHelperTests {
     }
 
     @Test
+    func `A delayed operation from an old session generation cannot affect its replacement`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        let oldToken = "old-session-token-0001"
+        let newToken = "new-session-token-0002"
+
+        #expect(try run(.begin, on: harness, token: oldToken) == 0)
+        #expect(try run(.acquire, on: harness, token: oldToken) == 0)
+        #expect(try leaseToken(harness) == oldToken)
+        #expect(try run(.release, on: harness, token: oldToken) == 0)
+        #expect(try !state(harness))
+
+        #expect(try run(.begin, on: harness, token: newToken) == 0)
+        #expect(try run(.acquire, on: harness, token: newToken) == 0)
+        #expect(try leaseToken(harness) == newToken)
+
+        #expect(try run(.release, on: harness, token: oldToken) == 0)
+        #expect(try run(.begin, on: harness, token: oldToken)
+            == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
+        #expect(try run(.acquire, on: harness, token: oldToken)
+            == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
+        #expect(try state(harness))
+        #expect(try leaseStatus(harness) == "active")
+        #expect(try leaseToken(harness) == newToken)
+
+        #expect(try run(.release, on: harness, token: newToken) == 0)
+        #expect(try !state(harness))
+    }
+
+    @Test
     func `Failed enable rolls back its claim; failed release keeps the session for retry`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }
@@ -468,12 +524,12 @@ struct ClosedLidPrivilegedHelperTests {
         #expect(try run(.begin, on: harness) == 0)
         try Data().write(to: harness.holdFile)
         let acquire = makeHelperProcess(.acquire, on: harness)
-        try acquire.run()
+        try launch(acquire, token: defaultSessionToken)
         defer { if acquire.isRunning { acquire.terminate() } }
         try #require(await waitForFile(harness.startedFile), "The acquiring helper did not reach pmset")
 
         let release = makeHelperProcess(.release, on: harness)
-        try release.run()
+        try launch(release, token: defaultSessionToken)
         defer { if release.isRunning { release.terminate() } }
         try await Task.sleep(for: .milliseconds(180))
         #expect(release.isRunning, "Recovery must wait for the lock held by the acquiring helper")
