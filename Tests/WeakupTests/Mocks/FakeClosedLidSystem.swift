@@ -14,6 +14,8 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
     var cancelAdministratorDialog = false
     var installFailureExitCode: Int32?
     var installDoesNotGrantAuthorization = false
+    var acquireReportsNotOwned = false
+    var acquireNotConfirmed = false
     var failApply = false
     var failRestore = false
     var failRead = false
@@ -133,13 +135,25 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
         switch operation {
         case .begin:
             return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
-        case .apply:
+        case .acquire:
+            if acquireReportsNotOwned {
+                return ShellCommandResult(
+                    exitCode: ClosedLidPrivilegedHelper.ExitCode.flagNotOwned.rawValue,
+                    stdout: "", stderr: ""
+                )
+            }
+            if acquireNotConfirmed {
+                return ShellCommandResult(
+                    exitCode: ClosedLidPrivilegedHelper.ExitCode.enableNotConfirmed.rawValue,
+                    stdout: "", stderr: ""
+                )
+            }
             guard !failApply else {
                 return ShellCommandResult(exitCode: 1, stdout: "", stderr: "pmset: failed to set SleepDisabled")
             }
             _sleepDisabled = true
             return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
-        case .restore:
+        case .release:
             guard !failRestore else {
                 return ShellCommandResult(exitCode: 1, stdout: "", stderr: "pmset: failed to restore SleepDisabled")
             }
@@ -165,6 +179,6 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
     }
 
     private static func isInteractiveRestoreScript(_ script: String) -> Bool {
-        script.contains("\"$HELPER\" restore")
+        script.contains("\"$HELPER\" release")
     }
 }

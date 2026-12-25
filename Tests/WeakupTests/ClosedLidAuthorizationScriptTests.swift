@@ -13,6 +13,7 @@ struct ClosedLidAuthorizationScriptTests {
         let helperPath: URL
         let journalPath: URL
         let owner: String
+        let userID: UInt32
     }
 
     private func makeHarness() throws -> Harness {
@@ -34,7 +35,8 @@ struct ClosedLidAuthorizationScriptTests {
             helperDirectory: helperDirectory,
             helperPath: helperDirectory.appendingPathComponent("com.weakup.closed-lid-helper-501"),
             journalPath: root.appendingPathComponent("closed-lid-recovery"),
-            owner: owner
+            owner: owner,
+            userID: 501
         )
     }
 
@@ -61,7 +63,7 @@ struct ClosedLidAuthorizationScriptTests {
 
     private func installScript(_ harness: Harness, validation: String) -> String {
         ClosedLidSleepManager.installAuthorizationScript(
-            userID: 501,
+            userID: harness.userID,
             journalPath: harness.journalPath.path,
             sudoersPath: harness.sudoersPath.path,
             sudoersDirectory: harness.sudoersDirectory.path,
@@ -73,13 +75,13 @@ struct ClosedLidAuthorizationScriptTests {
 
     private func expectedHelper(_ harness: Harness) -> String {
         ClosedLidPrivilegedHelper.scriptSource(
-            userID: 501, journalPath: harness.journalPath.path, helperPath: harness.helperPath.path
+            userID: harness.userID, journalPath: harness.journalPath.path, helperPath: harness.helperPath.path
         )
     }
 
     private func removeScript(_ harness: Harness) -> String {
         ClosedLidSleepManager.removeAuthorizationScript(
-            userID: 501, sudoersPath: harness.sudoersPath.path, helperPath: harness.helperPath.path
+            userID: harness.userID, sudoersPath: harness.sudoersPath.path, helperPath: harness.helperPath.path
         )
     }
 
@@ -105,7 +107,7 @@ struct ClosedLidAuthorizationScriptTests {
         let first = try run(script)
         #expect(first.exitCode == 0, "Unexpected installer output: \(first.stdout)")
         #expect(try String(contentsOf: harness.sudoersPath, encoding: .utf8)
-            == ClosedLidSleepManager.sudoersRule(userID: 501, helperPath: harness.helperPath.path))
+            == ClosedLidSleepManager.sudoersRule(userID: harness.userID, helperPath: harness.helperPath.path))
         #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == expectedHelper(harness))
         #expect(try mode(harness.sudoersPath) == 0o440)
         #expect(try mode(harness.helperPath) == 0o755)
@@ -141,7 +143,7 @@ struct ClosedLidAuthorizationScriptTests {
         let upgraded = try run(installScript(harness, validation: "/usr/bin/true"))
         #expect(upgraded.exitCode == 0, "Unexpected upgrade output: \(upgraded.stdout)")
         #expect(try String(contentsOf: harness.sudoersPath, encoding: .utf8)
-            == ClosedLidSleepManager.sudoersRule(userID: 501, helperPath: harness.helperPath.path))
+            == ClosedLidSleepManager.sudoersRule(userID: harness.userID, helperPath: harness.helperPath.path))
         #expect(try String(contentsOf: harness.helperPath, encoding: .utf8) == expectedHelper(harness))
         #expect(try mode(harness.sudoersPath) == 0o440)
         #expect(try mode(harness.helperPath) == 0o755)
@@ -184,7 +186,7 @@ struct ClosedLidAuthorizationScriptTests {
         let otherHelper = harness.helperDirectory.appendingPathComponent("com.weakup.closed-lid-helper-502")
         try Data("user 501 helper script".utf8).write(to: harness.helperPath)
         try Data("user 502 helper script".utf8).write(to: otherHelper)
-        try Data(ClosedLidSleepManager.sudoersRule(userID: 501, helperPath: harness.helperPath.path).utf8)
+        try Data(ClosedLidSleepManager.sudoersRule(userID: harness.userID, helperPath: harness.helperPath.path).utf8)
             .write(to: harness.sudoersPath)
 
         let removed = try run(removeScript(harness))
@@ -242,7 +244,8 @@ struct ClosedLidAuthorizationScriptTests {
             helperDirectory: first.helperDirectory,
             helperPath: first.helperDirectory.appendingPathComponent("com.weakup.closed-lid-helper-502"),
             journalPath: first.root.appendingPathComponent("closed-lid-recovery-502"),
-            owner: first.owner
+            owner: first.owner,
+            userID: 502
         )
         let firstRule = try run(installScript(first, validation: "/usr/bin/true"))
         let secondRule = try run(installScript(second, validation: "/usr/bin/true"))
@@ -254,5 +257,11 @@ struct ClosedLidAuthorizationScriptTests {
         #expect(FileManager.default.fileExists(atPath: second.sudoersPath.path))
         #expect(try mode(first.helperPath) == 0o755)
         #expect(try mode(second.helperPath) == 0o755)
+        let secondHelper = try String(contentsOf: second.helperPath, encoding: .utf8)
+        #expect(secondHelper.contains("EXPECTED_UID='502'"))
+        #expect(!secondHelper.contains("EXPECTED_UID='501'"))
+        let secondRuleText = try String(contentsOf: second.sudoersPath, encoding: .utf8)
+        #expect(secondRuleText.contains("#502 ALL=(root) NOPASSWD:"))
+        #expect(secondRuleText.contains("\(second.helperPath.path) acquire 502"))
     }
 }

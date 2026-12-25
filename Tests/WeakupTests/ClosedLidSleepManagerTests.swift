@@ -77,8 +77,8 @@ struct ClosedLidSleepManagerTests {
         let helper = ClosedLidPrivilegedHelper.helperPath(forUser: 501)
         #expect(rule.contains(
             "#501 ALL=(root) NOPASSWD: \(helper) begin 501, "
-                + "\(helper) apply 501, "
-                + "\(helper) restore 501"
+                + "\(helper) acquire 501, "
+                + "\(helper) release 501"
         ))
         let nonCommentLines = rule.split(separator: "\n").filter { !$0.hasPrefix("# ") }
         #expect(nonCommentLines.count == 1)
@@ -283,6 +283,7 @@ struct ClosedLidSleepManagerTests {
         let fake = fixture.fake
 
         fake.setInitial(sleepDisabled: true, authorized: false)
+        fake.acquireReportsNotOwned = true
         manager.setEnabled(true)
         #expect(await waitUntil { manager.isAuthorized && !manager.isAuthorizing })
 
@@ -295,7 +296,7 @@ struct ClosedLidSleepManagerTests {
         #expect(await waitUntil { !manager.isApplied })
         #expect(fake.isSleepDisabled, "Weakup must not turn off a flag it did not set")
         #expect(!fixture.defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag))
-        #expect(fake.helperOperations.isEmpty)
+        #expect(fake.helperOperations == ["begin", "acquire"])
     }
 
     @Test
@@ -316,7 +317,7 @@ struct ClosedLidSleepManagerTests {
         #expect(!manager.isApplied)
         #expect(!fake.isSleepDisabled)
         #expect(!fixture.defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag))
-        #expect(fake.helperOperations == ["restore", "begin", "apply", "restore"])
+        #expect(fake.helperOperations == ["begin", "acquire", "release"])
     }
 
     @Test
@@ -388,7 +389,7 @@ struct ClosedLidSleepManagerTests {
         })
         #expect(!manager.isApplied)
         #expect(!fake.isSleepDisabled)
-        #expect(fake.helperOperations == ["restore"])
+        #expect(fake.helperOperations == ["release"])
     }
 
     // MARK: Termination
@@ -485,23 +486,19 @@ struct ClosedLidSleepManagerTests {
     }
 
     @Test
-    func `Ownership is journaled before the system write; failed read-back is compensated`() async {
+    func `An unconfirmed acquire is reported and its pending intent is released`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         let manager = fixture.manager
+        fixture.fake.acquireNotConfirmed = true
         #expect(await manager.authorize())
         manager.setEnabled(true)
-        fixture.executor.holdEnableAndFailNextRead()
         manager.setSleepPreventionActive(true)
-        #expect(await waitUntil { fixture.executor.isEnableWaiting })
-        #expect(manager.hasPendingRestore)
-        #expect(fixture.defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag))
-        fixture.executor.resumeEnable()
         #expect(await waitUntil {
             if case .verificationFailed = manager.lastError { return true }
             return false
         })
-        #expect(fixture.fake.helperOperations == ["restore", "begin", "apply", "restore"])
+        #expect(fixture.fake.helperOperations == ["begin", "acquire", "release"])
         #expect(!fixture.fake.isSleepDisabled)
         #expect(!manager.hasPendingRestore)
         #expect(!manager.isApplied)
@@ -550,7 +547,7 @@ struct ClosedLidSleepManagerTests {
         manager.bootstrap()
         manager.setSleepPreventionActive(true)
         #expect(await waitUntil { manager.isApplied })
-        #expect(fixture.fake.helperOperations == ["restore", "restore", "begin", "apply"])
+        #expect(fixture.fake.helperOperations == ["release", "begin", "acquire"])
         await manager.restoreForTermination()
         #expect(!manager.hasPendingRestore)
     }
@@ -595,7 +592,7 @@ struct ClosedLidSleepManagerTests {
         #expect(!relaunch.isApplied)
         #expect(relaunch.lastError == nil)
         #expect(executor.applyCount == 1)
-        #expect(executor.restoreCount >= 2)
+        #expect(executor.restoreCount == 1)
     }
 
     @Test
@@ -608,39 +605,46 @@ struct ClosedLidSleepManagerTests {
         await fixture.manager.refreshAuthorization()
         #expect(fixture.manager.hasManagedAuthorization)
         #expect(!fixture.manager.isAuthorized)
-        #expect(fixture.executor.probedOperations.contains("restore"))
+        #expect(fixture.executor.probedOperations.contains("release"))
         await fixture.manager.removeAuthorization()
         #expect(!fixture.manager.hasManagedAuthorization)
     }
 
     @Test
-    func `A successful listing does not allow applying when the real restore command requires a password`() async {
+    func `A successful listing does not allow applying when the real acquire command requires a password`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
         fixture.fake.setInitial(sleepDisabled: false, authorized: true)
-        fixture.executor.rejectRestoreWrite()
+        fixture.executor.rejectAcquireWrite()
         #expect(await fixture.manager.authorize())
         fixture.manager.setEnabled(true)
         fixture.manager.setSleepPreventionActive(true)
         #expect(await waitUntil { fixture.manager.lastError == .notAuthorized })
         #expect(!fixture.manager.hasPendingRestore)
-        #expect(!fixture.fake.helperOperations.contains("apply"))
+        #expect(!fixture.fake.helperOperations.contains("acquire"))
     }
 
     @Test
-    func `A flag raised after the initial read is not cleared by the restore preflight`() async {
+    func `An externally owned flag is reported without claiming or releasing it`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
-        fixture.fake.setInitial(sleepDisabled: false, authorized: true)
+        fixture.fake.setInitial(sleepDisabled: true, authorized: true)
+        fixture.fake.acquireReportsNotOwned = true
         #expect(await fixture.manager.authorize())
         fixture.manager.setEnabled(true)
-        fixture.executor.simulateExternalFlagBeforeRestoreProbe()
         fixture.manager.setSleepPreventionActive(true)
 
-        #expect(await waitUntil { fixture.manager.lastError == .restoreFailed(.operationNoLongerPending) })
-        #expect(fixture.fake.isSleepDisabled, "A journal-free probe must not clear another tool's flag")
-        #expect(!fixture.fake.helperOperations.contains("apply"))
+        #expect(await waitUntil { fixture.manager.isApplied })
+        #expect(fixture.manager.lastError == nil)
+        #expect(fixture.fake.isSleepDisabled)
         #expect(!fixture.manager.hasPendingRestore)
+        #expect(!fixture.defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag))
+        #expect(fixture.fake.helperOperations == ["begin", "acquire"])
+
+        fixture.manager.setSleepPreventionActive(false)
+        #expect(await waitUntil { !fixture.manager.isApplied })
+        #expect(fixture.fake.isSleepDisabled, "Stopping must not clear a flag Weakup did not acquire")
+        #expect(fixture.fake.helperOperations == ["begin", "acquire"])
     }
 
     @Test
@@ -682,9 +686,8 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
     private var failNextRead = false
     private var failReadAfterHeldEnable = false
     private var rejectClear = false
-    private var rejectClearWrite = false
+    private var rejectAcquireWriteEnabled = false
     private var probes: [String] = []
-    private var raiseFlagBeforeRestoreProbe = false
     var journalToClear: URL?
 
     init(fake: FakeClosedLidSystem) { self.fake = fake }
@@ -693,10 +696,7 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
     var probedOperations: [String] { lock.withLock { probes } }
 
     func rejectRestoreProbe() { lock.withLock { rejectClear = true } }
-    func rejectRestoreWrite() { lock.withLock { rejectClearWrite = true } }
-    func simulateExternalFlagBeforeRestoreProbe() {
-        lock.withLock { raiseFlagBeforeRestoreProbe = true }
-    }
+    func rejectAcquireWrite() { lock.withLock { rejectAcquireWriteEnabled = true } }
 
     func holdEnableAndFailNextRead(failRead: Bool = true) {
         lock.withLock {
@@ -721,26 +721,15 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
             if arguments.contains("-l") {
                 let rejected = lock.withLock {
                     probes.append(operation.rawValue)
-                    return rejectClear && operation == .restore
+                    return rejectClear && operation == .release
                 }
                 if rejected { return ShellCommandResult(exitCode: 1, stdout: "", stderr: "denied") }
                 return try fake.run(executablePath: executablePath, arguments: arguments)
             }
-            if operation == .restore, lock.withLock({ rejectClearWrite }) {
+            if operation == .acquire, lock.withLock({ rejectAcquireWriteEnabled }) {
                 return ShellCommandResult(exitCode: 1, stdout: "", stderr: "sudo: a password is required")
             }
-            if operation == .restore, lock.withLock({
-                guard raiseFlagBeforeRestoreProbe else { return false }
-                raiseFlagBeforeRestoreProbe = false
-                return true
-            }) {
-                fake.setInitial(sleepDisabled: true, authorized: fake.isAuthorized)
-                return ShellCommandResult(
-                    exitCode: ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue,
-                    stdout: "", stderr: "no pending request"
-                )
-            }
-            if operation == .apply {
+            if operation == .acquire {
                 let shouldWait = lock.withLock {
                     guard holdEnable else { return false }
                     holdEnable = false
@@ -762,7 +751,7 @@ private final class ClosedLidTestExecutor: ShellCommandExecuting, @unchecked Sen
                 )
                 try? Data("pending\n".utf8).write(to: journalToClear)
             }
-            if operation == .restore, result.exitCode == 0, let journalToClear {
+            if operation == .release, result.exitCode == 0, let journalToClear {
                 try? FileManager.default.removeItem(at: journalToClear)
             }
             return result
@@ -843,13 +832,13 @@ private final class RelaunchLockedExecutor: ShellCommandExecuting, @unchecked Se
                 try FileManager.default.createDirectory(
                     at: journal.deletingLastPathComponent(), withIntermediateDirectories: true
                 )
-                try Data("pending\n".utf8).write(to: journal)
+                try Data("intent\n".utf8).write(to: journal)
                 return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
             } catch {
                 return ShellCommandResult(exitCode: 1, stdout: "", stderr: "begin failed")
             }
         }
-        if operation == .apply {
+        if operation == .acquire {
             _applyCount += 1
             if _applyCount == 1 {
                 _holdNextApply = true

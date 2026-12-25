@@ -7,6 +7,7 @@ struct ClosedLidPrivilegedHelperTests {
     private struct Harness {
         let root: URL
         let journal: URL
+        let owner: URL
         let lock: URL
         let helper: URL
         let pmset: URL
@@ -15,6 +16,7 @@ struct ClosedLidPrivilegedHelperTests {
         let startedFile: URL
         let holdFile: URL
         let releaseFile: URL
+        let failEnableFile: URL
         let failDisableFile: URL
         let ignoreDisableFile: URL
         let rawOutputFile: URL
@@ -25,18 +27,21 @@ struct ClosedLidPrivilegedHelperTests {
             "WeakupClosedLidHelperTests.\(UUID().uuidString)", isDirectory: true
         )
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let stateDirectory = root.appendingPathComponent("state", isDirectory: true)
+        let sessions = stateDirectory.appendingPathComponent("sessions", isDirectory: true)
         let harness = Harness(
             root: root,
-            journal: root.appendingPathComponent("state", isDirectory: true)
-                .appendingPathComponent("recovery", isDirectory: false),
+            journal: sessions.appendingPathComponent("501"),
+            owner: stateDirectory.appendingPathComponent("owner"),
             lock: root.appendingPathComponent("lock"),
-            helper: root.appendingPathComponent("closed-lid-helper"),
+            helper: root.appendingPathComponent("closed-lid-helper-501"),
             pmset: root.appendingPathComponent("fake-pmset"),
             stateFile: root.appendingPathComponent("pmset-state"),
             logFile: root.appendingPathComponent("log"),
             startedFile: root.appendingPathComponent("started"),
             holdFile: root.appendingPathComponent("hold"),
             releaseFile: root.appendingPathComponent("release"),
+            failEnableFile: root.appendingPathComponent("fail-enable"),
             failDisableFile: root.appendingPathComponent("fail-disable"),
             ignoreDisableFile: root.appendingPathComponent("ignore-disable"),
             rawOutputFile: root.appendingPathComponent("raw-output")
@@ -57,6 +62,10 @@ struct ClosedLidPrivilegedHelperTests {
         if [ "$#" -ne 3 ] || [ "$1" != "-a" ] || [ "$2" != "disablesleep" ]; then exit 64; fi
         if [ "$3" = "1" ]; then
             /bin/echo apply >> \#(quote(harness.logFile.path))
+            if [ -f \#(quote(harness.failEnableFile.path)) ]; then
+                /bin/echo 'pmset: failed to set SleepDisabled' >&2
+                exit 1
+            fi
             /usr/bin/printf '1' > \#(quote(harness.stateFile.path))
             if [ -f \#(quote(harness.holdFile.path)) ]; then
                 : > \#(quote(harness.startedFile.path))
@@ -79,16 +88,27 @@ struct ClosedLidPrivilegedHelperTests {
         """#
         try Data(pmsetScript.utf8).write(to: harness.pmset)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: harness.pmset.path)
+        try installHelper(harness, userID: 501)
+        return harness
+    }
+
+    private func installHelper(_ harness: Harness, userID: UInt32) throws {
+        let journal = harness.journal.deletingLastPathComponent().appendingPathComponent(String(userID))
+        let helper = harness.helper.deletingLastPathComponent()
+            .appendingPathComponent("closed-lid-helper-\(userID)")
         let helperScript = ClosedLidPrivilegedHelper.scriptSource(
-            userID: 501,
-            journalPath: harness.journal.path,
+            userID: userID,
+            journalPath: journal.path,
             lockPath: harness.lock.path,
-            helperPath: harness.helper.path,
+            helperPath: helper.path,
             pmsetPath: harness.pmset.path
         )
-        try Data(helperScript.utf8).write(to: harness.helper)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: harness.helper.path)
-        return harness
+        try Data(helperScript.utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+    }
+
+    private func helperPath(_ harness: Harness, userID: UInt32) -> URL {
+        harness.helper.deletingLastPathComponent().appendingPathComponent("closed-lid-helper-\(userID)")
     }
 
     private func quote(_ value: String) -> String {
@@ -97,13 +117,6 @@ struct ClosedLidPrivilegedHelperTests {
 
     private func clean(_ harness: Harness) {
         try? FileManager.default.removeItem(at: harness.root)
-    }
-
-    private func writeJournal(_ harness: Harness) throws {
-        let directory = harness.journal.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
-        try Data("restore pending\n".utf8).write(to: harness.journal, options: .atomic)
     }
 
     private func setState(_ harness: Harness, _ disabled: Bool) throws {
@@ -126,16 +139,28 @@ struct ClosedLidPrivilegedHelperTests {
         }
     }
 
+    private func leaseStatus(_ harness: Harness, userID: UInt32 = 501) throws -> String? {
+        let url = harness.journal.deletingLastPathComponent().appendingPathComponent(String(userID))
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try String(contentsOf: url, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func makeHelperProcess(
         _ operation: ClosedLidPrivilegedHelper.Operation,
         on harness: Harness,
-        userID: String = "501"
+        userID: UInt32 = 501,
+        argumentUserID: UInt32? = nil
     )
         -> Process
     {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = [harness.helper.path, operation.rawValue, userID]
+        process.arguments = [
+            helperPath(harness, userID: userID).path,
+            operation.rawValue,
+            String(argumentUserID ?? userID)
+        ]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         return process
@@ -144,11 +169,14 @@ struct ClosedLidPrivilegedHelperTests {
     private func run(
         _ operation: ClosedLidPrivilegedHelper.Operation,
         on harness: Harness,
-        userID: String = "501"
+        userID: UInt32 = 501,
+        argumentUserID: UInt32? = nil
     ) throws
         -> Int32
     {
-        let process = makeHelperProcess(operation, on: harness, userID: userID)
+        let process = makeHelperProcess(
+            operation, on: harness, userID: userID, argumentUserID: argumentUserID
+        )
         try process.run()
         process.waitUntilExit()
         return process.terminationStatus
@@ -171,153 +199,195 @@ struct ClosedLidPrivilegedHelperTests {
     }
 
     @Test
-    func `Apply refuses to write without a pending journal`() throws {
+    func `Acquire requires the intent from begin, then claims and confirms the flag`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }
 
-        #expect(try run(.apply, on: harness) == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
+        #expect(try run(.acquire, on: harness) == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
         #expect(try log(harness).isEmpty)
         #expect(try !state(harness))
-    }
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
 
-    @Test
-    func `Journal-free restore probes never clear an existing sleep flag`() throws {
-        let harness = try makeHarness()
-        defer { clean(harness) }
-        try setState(harness, false)
-
-        #expect(try run(.restore, on: harness) == 0)
-        #expect(try log(harness).isEmpty)
-
-        try setState(harness, true)
-        #expect(try run(.restore, on: harness)
-            == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
-        #expect(try log(harness).isEmpty, "A probe without a journal must not run pmset -a disablesleep 0")
-        #expect(try state(harness), "The flag set by another tool must be left alone")
-        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
-    }
-
-    @Test
-    func `Apply and restore round-trip the flag and remove the journal under the lock`() async throws {
-        let harness = try makeHarness()
-        defer { clean(harness) }
-        try writeJournal(harness)
-
-        let apply = makeHelperProcess(.apply, on: harness)
-        try apply.run()
-        #expect(await waitForExit(apply))
-        #expect(apply.terminationStatus == 0)
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try leaseStatus(harness) == "intent")
+        #expect(try run(.acquire, on: harness) == 0)
         #expect(try state(harness))
+        #expect(try leaseStatus(harness) == "active")
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
         #expect(try log(harness) == ["apply"])
-        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
+        let attributes = try FileManager.default.attributesOfItem(
+            atPath: harness.journal.deletingLastPathComponent().path
+        )
+        #expect(attributes[.posixPermissions] as? Int == 0o755)
 
-        #expect(try run(.restore, on: harness) == 0)
+        // A repeated begin must not downgrade an already active session.
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try leaseStatus(harness) == "active")
+        #expect(try run(.release, on: harness) == 0)
         #expect(try !state(harness))
-        #expect(try log(harness) == ["apply", "restore"])
-        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
-
-        #expect(try run(.restore, on: harness) == 0)
+        #expect(try leaseStatus(harness) == nil)
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
         #expect(try log(harness) == ["apply", "restore"])
     }
 
     @Test
-    func `Failed or unconfirmed restores keep the journal`() throws {
+    func `An externally enabled flag is not claimed, and an intent-only release leaves it alone`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }
-        try writeJournal(harness)
         try setState(harness, true)
-        try Data().write(to: harness.failDisableFile)
 
-        #expect(try run(.restore, on: harness) != 0)
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.acquire, on: harness)
+            == ClosedLidPrivilegedHelper.ExitCode.flagNotOwned.rawValue)
+        #expect(try leaseStatus(harness) == nil, "The intent is cleared when ownership is not acquired")
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
+        #expect(try log(harness).isEmpty)
         #expect(try state(harness))
-        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
+
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.release, on: harness) == 0)
+        #expect(try leaseStatus(harness) == nil)
+        #expect(try log(harness).isEmpty)
+        #expect(try state(harness), "An intent-only release must not clear an external flag")
+    }
+
+    @Test
+    func `Two users share one owned flag until the last active session releases it`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try installHelper(harness, userID: 502)
+
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.acquire, on: harness) == 0)
+        #expect(try run(.begin, on: harness, userID: 502) == 0)
+        #expect(try run(.acquire, on: harness, userID: 502) == 0)
+        #expect(try log(harness) == ["apply"], "The second session joins without writing pmset")
+        #expect(try state(harness))
+        #expect(try leaseStatus(harness) == "active")
+        #expect(try leaseStatus(harness, userID: 502) == "active")
+
+        #expect(try run(.release, on: harness) == 0)
+        #expect(try state(harness), "The first session stopping must not clear the second user's need")
+        #expect(try leaseStatus(harness) == nil)
+        #expect(try leaseStatus(harness, userID: 502) == "active")
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
+        #expect(try log(harness) == ["apply"])
+
+        #expect(try run(.release, on: harness, userID: 502) == 0)
+        #expect(try !state(harness))
+        #expect(try leaseStatus(harness, userID: 502) == nil)
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
+        #expect(try log(harness) == ["apply", "restore"])
+        #expect(try run(.release, on: harness, userID: 502) == 0)
+        #expect(try log(harness) == ["apply", "restore"])
+    }
+
+    @Test
+    func `Failed enable rolls back its claim; failed release keeps the session for retry`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try Data().write(to: harness.failEnableFile)
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.acquire, on: harness) != 0)
+        #expect(try !state(harness))
+        #expect(try leaseStatus(harness) == nil)
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
+
+        try FileManager.default.removeItem(at: harness.failEnableFile)
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.acquire, on: harness) == 0)
+        try Data().write(to: harness.failDisableFile)
+        #expect(try run(.release, on: harness) != 0)
+        #expect(try state(harness))
+        #expect(try leaseStatus(harness) == "active")
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
 
         try FileManager.default.removeItem(at: harness.failDisableFile)
         try Data().write(to: harness.ignoreDisableFile)
-        #expect(try run(.restore, on: harness)
+        #expect(try run(.release, on: harness)
             == ClosedLidPrivilegedHelper.ExitCode.restoreNotConfirmed.rawValue)
         #expect(try state(harness))
-        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
+        #expect(try leaseStatus(harness) == "active")
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
+
+        try FileManager.default.removeItem(at: harness.ignoreDisableFile)
+        #expect(try run(.release, on: harness) == 0)
+        #expect(try !state(harness))
+        #expect(try leaseStatus(harness) == nil)
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
     }
 
     @Test
-    func `Unknown pmset output is refused; missing SleepDisabled in a fresh report means disabled`() throws {
+    func `Unknown pmset output is refused without claiming or clearing a flag`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }
-        try writeJournal(harness)
         try Data("SleepDisabled maybe\n".utf8).write(to: harness.rawOutputFile)
+        #expect(try run(.begin, on: harness) == 0)
 
-        #expect(try run(.restore, on: harness)
+        #expect(try run(.acquire, on: harness)
             == ClosedLidPrivilegedHelper.ExitCode.sleepStateUnreadable.rawValue)
         #expect(try log(harness).isEmpty)
-        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
+        #expect(try leaseStatus(harness) == "intent")
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
 
-        try Data("Currently in use:\n sleep 10 (prevented)\n".utf8).write(to: harness.rawOutputFile)
-        #expect(try run(.restore, on: harness) == 0)
-        #expect(try log(harness).isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
+        try FileManager.default.removeItem(at: harness.rawOutputFile)
+        #expect(try run(.acquire, on: harness) == 0)
+        try Data("SleepDisabled maybe\n".utf8).write(to: harness.rawOutputFile)
+        #expect(try run(.release, on: harness)
+            == ClosedLidPrivilegedHelper.ExitCode.sleepStateUnreadable.rawValue)
+        #expect(try state(harness))
+        #expect(try leaseStatus(harness) == "active")
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
+
+        try FileManager.default.removeItem(at: harness.rawOutputFile)
+        #expect(try run(.release, on: harness) == 0)
+        #expect(try !state(harness))
+        #expect(try leaseStatus(harness) == nil)
     }
 
     @Test
     func `Recovery waits for an in-flight helper holding the shared lock`() async throws {
         let harness = try makeHarness()
         defer { clean(harness) }
-        try writeJournal(harness)
+        #expect(try run(.begin, on: harness) == 0)
         try Data().write(to: harness.holdFile)
-        let apply = makeHelperProcess(.apply, on: harness)
-        try apply.run()
-        defer { if apply.isRunning { apply.terminate() } }
-        try #require(await waitForFile(harness.startedFile), "The applying helper did not reach pmset")
+        let acquire = makeHelperProcess(.acquire, on: harness)
+        try acquire.run()
+        defer { if acquire.isRunning { acquire.terminate() } }
+        try #require(await waitForFile(harness.startedFile), "The acquiring helper did not reach pmset")
 
-        let restore = makeHelperProcess(.restore, on: harness)
-        try restore.run()
-        defer { if restore.isRunning { restore.terminate() } }
+        let release = makeHelperProcess(.release, on: harness)
+        try release.run()
+        defer { if release.isRunning { release.terminate() } }
         try await Task.sleep(for: .milliseconds(180))
-        #expect(restore.isRunning, "Recovery must wait for the lock held by the applying helper")
+        #expect(release.isRunning, "Recovery must wait for the lock held by the acquiring helper")
         #expect(try log(harness) == ["apply"])
         #expect(try state(harness))
-        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
+        #expect(try leaseStatus(harness) == "active")
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
 
         try Data().write(to: harness.releaseFile)
-        #expect(await waitForExit(apply))
-        #expect(await waitForExit(restore))
-        #expect(apply.terminationStatus == 0)
-        #expect(restore.terminationStatus == 0)
+        #expect(await waitForExit(acquire))
+        #expect(await waitForExit(release))
+        #expect(acquire.terminationStatus == 0)
+        #expect(release.terminationStatus == 0)
         #expect(try !state(harness))
         #expect(try log(harness) == ["apply", "restore"])
-        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
+        #expect(try leaseStatus(harness) == nil)
+        #expect(!FileManager.default.fileExists(atPath: harness.owner.path))
     }
 
     @Test
-    func `An apply that starts after the journal is gone leaves sleep untouched`() throws {
+    func `An acquire that starts after its intent was released is rejected`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }
-        try writeJournal(harness)
-        try setState(harness, true)
-        #expect(try run(.restore, on: harness) == 0)
-        #expect(try !state(harness))
-        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
-
-        #expect(try run(.apply, on: harness) == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
-        #expect(try !state(harness))
-        #expect(try log(harness) == ["restore"])
-    }
-
-    @Test
-    func `Begin creates the root-side state directory and journal before apply`() throws {
-        let harness = try makeHarness()
-        defer { clean(harness) }
-        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
-
         #expect(try run(.begin, on: harness) == 0)
-        #expect(FileManager.default.fileExists(atPath: harness.journal.path))
-        let attributes = try FileManager.default.attributesOfItem(
-            atPath: harness.journal.deletingLastPathComponent().path
-        )
-        #expect(attributes[.posixPermissions] as? Int == 0o755)
-        #expect(try run(.apply, on: harness) == 0)
-        #expect(try state(harness))
-        #expect(try log(harness) == ["apply"])
+        #expect(try run(.release, on: harness) == 0)
+        #expect(try leaseStatus(harness) == nil)
+        #expect(try run(.acquire, on: harness)
+            == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
+        #expect(try !state(harness))
+        #expect(try log(harness).isEmpty)
     }
 
     @Test
@@ -325,46 +395,53 @@ struct ClosedLidPrivilegedHelperTests {
         let harness = try makeHarness()
         defer { clean(harness) }
 
-        #expect(try run(.begin, on: harness, userID: "502")
+        #expect(try run(.begin, on: harness, argumentUserID: 502)
             == ClosedLidPrivilegedHelper.ExitCode.invalidInvocation.rawValue)
-        #expect(!FileManager.default.fileExists(atPath: harness.journal.path))
-        #expect(try run(.apply, on: harness, userID: "502")
+        #expect(try leaseStatus(harness) == nil)
+        #expect(try run(.acquire, on: harness, argumentUserID: 502)
             == ClosedLidPrivilegedHelper.ExitCode.invalidInvocation.rawValue)
         #expect(try log(harness).isEmpty)
         #expect(try !state(harness))
     }
 
     @Test
-    func `A symlinked state parent cannot redirect helper journal creation or deletion`() throws {
+    func `A symlinked state parent cannot redirect helper state writes or cleanup`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }
         let victim = harness.root.appendingPathComponent("unrelated", isDirectory: true)
-        try FileManager.default.createDirectory(at: victim, withIntermediateDirectories: true)
-        let victimFile = victim.appendingPathComponent("recovery")
-        try Data("unrelated file".utf8).write(to: victimFile)
+        let victimSessions = victim.appendingPathComponent("sessions", isDirectory: true)
+        try FileManager.default.createDirectory(at: victimSessions, withIntermediateDirectories: true)
+        let victimFile = victimSessions.appendingPathComponent("501")
+        try Data("active\n".utf8).write(to: victimFile)
+        let victimOwner = victim.appendingPathComponent("owner")
+        try Data().write(to: victimOwner)
         try FileManager.default.createSymbolicLink(
-            at: harness.journal.deletingLastPathComponent(), withDestinationURL: victim
+            at: harness.journal.deletingLastPathComponent().deletingLastPathComponent(),
+            withDestinationURL: victim
         )
-        try setState(harness, false)
+        try setState(harness, true)
 
-        #expect(try run(.restore, on: harness)
+        #expect(try run(.release, on: harness)
             == ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue)
-        #expect(try String(contentsOf: victimFile, encoding: .utf8) == "unrelated file")
         #expect(try run(.begin, on: harness)
             == ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue)
-        #expect(try String(contentsOf: victimFile, encoding: .utf8) == "unrelated file")
+        #expect(try run(.acquire, on: harness)
+            == ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue)
+        #expect(try String(contentsOf: victimFile, encoding: .utf8) == "active\n")
+        #expect(FileManager.default.fileExists(atPath: victimOwner.path))
+        #expect(try state(harness))
     }
 
     @Test
-    func `Helper, rule and state paths are distinct per UID and outside the user's home`() {
+    func `Helper, rule and session paths are distinct per UID and state is outside the user's home`() {
         let firstHelper = ClosedLidPrivilegedHelper.helperPath(forUser: 501)
         let secondHelper = ClosedLidPrivilegedHelper.helperPath(forUser: 502)
         #expect(firstHelper != secondHelper)
         #expect(firstHelper.hasSuffix("-501"))
         #expect(secondHelper.hasSuffix("-502"))
-        #expect(ClosedLidPrivilegedHelper.stateDirectory(forUser: 501)
-            != ClosedLidPrivilegedHelper.stateDirectory(forUser: 502))
         #expect(ClosedLidPrivilegedHelper.recoveryJournal(forUser: 501).path
+            != ClosedLidPrivilegedHelper.recoveryJournal(forUser: 502).path)
+        #expect(ClosedLidPrivilegedHelper.stateDirectory
             .hasPrefix("/Library/PrivilegedHelperTools/"))
         #expect(!ClosedLidPrivilegedHelper.recoveryJournal(forUser: 501).path.contains(NSHomeDirectory()))
 

@@ -11,28 +11,25 @@ public enum SleepDisabledState: Equatable, Sendable {
 }
 
 /// Builds the installed, root-owned closed-lid helper and defines its result
-/// codes. The helper itself is a fixed shell script embedded in the admin
-/// installation script; it never copies an executable from a user-writable app
-/// path.
+/// codes. The helper is a fixed shell script embedded in the administrator
+/// script; it never copies an executable from a user-writable app path.
 public enum ClosedLidPrivilegedHelper {
     /// The installed helper script for one user. Each user gets a separate
     /// path so installing or updating another user's helper cannot change the
-    /// UID and journal compiled into an existing authorization.
+    /// UID and session file used by an existing authorization.
     static func helperPath(forUser userID: uid_t = getuid()) -> String {
         "/Library/PrivilegedHelperTools/com.weakup.closed-lid-helper-\(userID)"
     }
 
-    /// Root-owned per-user state directory beneath the protected helper
-    /// directory. Neither the directory nor its journal is writable by the
-    /// invoking user, so root cleanup cannot follow a user-controlled parent
+    /// Root-owned state shared by every installed helper. It holds the owner
+    /// marker and per-UID session files. Neither directory nor file is writable
+    /// by users, so privileged cleanup cannot follow a user-controlled parent
     /// symlink into an unrelated directory.
-    static func stateDirectory(forUser userID: uid_t = getuid()) -> String {
-        "/Library/PrivilegedHelperTools/.weakup-closed-lid-state-\(userID)"
-    }
+    static let stateDirectory = "/Library/PrivilegedHelperTools/.weakup-closed-lid-state"
 
-    /// A persistent lock path shared by every user of the helper. The helper
-    /// must not unlink it: unlinking a held lock allows a waiter to lock a new
-    /// inode while another process still holds the old one.
+    /// A persistent lock path shared by every user. The helper must not unlink
+    /// it: unlinking a held lock allows a waiter to lock a new inode while
+    /// another process still holds the old one.
     static let lockPath = "/Library/PrivilegedHelperTools/.weakup-closed-lid.lock"
 
     /// Exit statuses that need distinct handling by the app.
@@ -42,19 +39,23 @@ public enum ClosedLidPrivilegedHelper {
         case sleepStateUnreadable = 67
         case restoreNotConfirmed = 68
         case journalCleanupFailed = 69
+        case flagNotOwned = 70
+        case enableNotConfirmed = 71
     }
 
     enum Operation: String, CaseIterable, Sendable {
         case begin
-        case apply
-        case restore
+        case acquire
+        case release
     }
 
-    /// The journal location must agree with `ClosedLidSleepManager`'s default
-    /// path. The UID is fixed by the per-user sudoers rule, not user input.
+    /// The activity file for one user. `begin` writes `intent`; a successful
+    /// `acquire` changes it to `active`; `release` removes it. The app only
+    /// tests whether the file exists.
     static func recoveryJournal(forUser userID: uid_t = getuid()) -> URL {
-        URL(fileURLWithPath: stateDirectory(forUser: userID), isDirectory: true)
-            .appendingPathComponent("recovery", isDirectory: false)
+        URL(fileURLWithPath: stateDirectory, isDirectory: true)
+            .appendingPathComponent("sessions", isDirectory: true)
+            .appendingPathComponent(String(userID), isDirectory: false)
     }
 
     /// The content the administrator installs at the per-user helper path.
@@ -74,8 +75,12 @@ public enum ClosedLidPrivilegedHelper {
         let resolvedHelper = helperPath ?? Self.helperPath(forUser: userID)
         let expectedUID = shellLiteral(String(userID))
         let journal = shellLiteral(resolvedJournal)
-        let stateDirectory = shellLiteral(
+        let sessionsDirectory = shellLiteral(
             URL(fileURLWithPath: resolvedJournal).deletingLastPathComponent().path
+        )
+        let state = shellLiteral(
+            URL(fileURLWithPath: resolvedJournal).deletingLastPathComponent()
+                .deletingLastPathComponent().path
         )
         let lockFile = shellLiteral(lockPath)
         let helper = shellLiteral(resolvedHelper)
@@ -87,7 +92,9 @@ public enum ClosedLidPrivilegedHelper {
 
         EXPECTED_UID=\#(expectedUID)
         JOURNAL_PATH=\#(journal)
-        STATE_DIR=\#(stateDirectory)
+        SESSIONS_DIR=\#(sessionsDirectory)
+        STATE_DIR=\#(state)
+        OWNER_PATH="$STATE_DIR/owner"
         LOCK_PATH=\#(lockFile)
         HELPER_PATH=\#(helper)
         PMSET_PATH=\#(pmset)
@@ -97,10 +104,10 @@ public enum ClosedLidPrivilegedHelper {
         MODE="$1"
         USER_ARG="$2"
         case "$MODE" in
-            apply|begin|restore) ;;
+            acquire|begin|release) ;;
+            locked:acquire) MODE=acquire; LOCKED=1 ;;
             locked:begin) MODE=begin; LOCKED=1 ;;
-            locked:apply) MODE=apply; LOCKED=1 ;;
-            locked:restore) MODE=restore; LOCKED=1 ;;
+            locked:release) MODE=release; LOCKED=1 ;;
             *) exit 64 ;;
         esac
         if [ "$USER_ARG" != "$EXPECTED_UID" ]; then exit 64; fi
@@ -108,16 +115,42 @@ public enum ClosedLidPrivilegedHelper {
         if [ "$LOCKED" -eq 0 ]; then
             exec /usr/bin/lockf -k "$LOCK_PATH" /bin/sh "$HELPER_PATH" "locked:$MODE" "$USER_ARG"
         fi
-        if [ -L "$STATE_DIR" ]; then exit 69; fi
-        if [ "$MODE" = "begin" ]; then
+        if [ -L "$STATE_DIR" ] || [ -L "$SESSIONS_DIR" ] || [ -L "$OWNER_PATH" ]; then exit 69; fi
+
+        ensure_state_dirs() {
             if [ -e "$STATE_DIR" ] && [ ! -d "$STATE_DIR" ]; then exit 69; fi
             if [ ! -d "$STATE_DIR" ]; then
                 /bin/mkdir -m 0755 "$STATE_DIR" || exit 69
                 /bin/chmod 0755 "$STATE_DIR" || exit 69
             fi
-            if [ -L "$JOURNAL_PATH" ]; then exit 69; fi
+            if [ -e "$SESSIONS_DIR" ] && [ ! -d "$SESSIONS_DIR" ]; then exit 69; fi
+            if [ ! -d "$SESSIONS_DIR" ]; then
+                /bin/mkdir -m 0755 "$SESSIONS_DIR" || exit 69
+                /bin/chmod 0755 "$SESSIONS_DIR" || exit 69
+            fi
+            if [ -e "$OWNER_PATH" ] && [ ! -f "$OWNER_PATH" ]; then exit 69; fi
+        }
+
+        other_active_session() {
+            for FILE in "$SESSIONS_DIR"/*; do
+                [ -f "$FILE" ] || continue
+                if [ "$FILE" = "$JOURNAL_PATH" ]; then continue; fi
+                STATUS=$(/usr/bin/head -n 1 "$FILE" 2>/dev/null || true)
+                if [ "$STATUS" = "active" ]; then return 0; fi
+            done
+            return 1
+        }
+
+        if [ "$MODE" = "begin" ]; then
+            ensure_state_dirs
             if [ -e "$JOURNAL_PATH" ] && [ ! -f "$JOURNAL_PATH" ]; then exit 69; fi
-            : > "$JOURNAL_PATH" || exit 69
+            STATUS=''
+            if [ -f "$JOURNAL_PATH" ]; then
+                STATUS=$(/usr/bin/head -n 1 "$JOURNAL_PATH" 2>/dev/null || true)
+            fi
+            if [ "$STATUS" != "active" ]; then
+                /usr/bin/printf 'intent\n' > "$JOURNAL_PATH" || exit 69
+            fi
             exit 0
         fi
 
@@ -157,22 +190,63 @@ public enum ClosedLidPrivilegedHelper {
             esac
         }
 
-        if [ "$MODE" = "apply" ]; then
+        rollback_acquire() {
+            /bin/rm -f "$JOURNAL_PATH"
+            if ! other_active_session; then /bin/rm -f "$OWNER_PATH"; fi
+        }
+
+        if [ "$MODE" = "acquire" ]; then
+            ensure_state_dirs
             if [ -L "$JOURNAL_PATH" ] || [ ! -f "$JOURNAL_PATH" ]; then exit 66; fi
-            exec "$PMSET_PATH" -a disablesleep 1
+            if ! STATE=$(read_state); then exit 67; fi
+            if [ "$STATE" = "enabled" ]; then
+                if [ -f "$OWNER_PATH" ]; then
+                    /usr/bin/printf 'active\n' > "$JOURNAL_PATH" || exit 69
+                    exit 0
+                fi
+                /bin/rm -f "$JOURNAL_PATH"
+                exit 70
+            fi
+            /usr/bin/printf 'active\n' > "$JOURNAL_PATH" || exit 69
+            : > "$OWNER_PATH" || { rollback_acquire; exit 69; }
+            if "$PMSET_PATH" -a disablesleep 1; then
+                :
+            else
+                CODE=$?
+                rollback_acquire
+                exit "$CODE"
+            fi
+            if ! STATE=$(read_state); then rollback_acquire; exit 67; fi
+            if [ "$STATE" != "enabled" ]; then rollback_acquire; exit 71; fi
+            exit 0
         fi
 
-        if ! STATE=$(read_state); then exit 67; fi
-        if [ "$STATE" = "enabled" ]; then
-            if [ -L "$JOURNAL_PATH" ] || [ ! -f "$JOURNAL_PATH" ]; then exit 66; fi
-            "$PMSET_PATH" -a disablesleep 0 || exit $?
+        if [ ! -e "$JOURNAL_PATH" ]; then exit 0; fi
+        if [ ! -f "$JOURNAL_PATH" ]; then exit 69; fi
+        STATUS=$(/usr/bin/head -n 1 "$JOURNAL_PATH" 2>/dev/null || true)
+        if [ "$STATUS" != "active" ]; then
+            /bin/rm -f "$JOURNAL_PATH" || exit 69
+            exit 0
+        fi
+        if other_active_session; then
+            /bin/rm -f "$JOURNAL_PATH" || exit 69
+            exit 0
+        fi
+        if [ -f "$OWNER_PATH" ]; then
             if ! STATE=$(read_state); then exit 67; fi
-            if [ "$STATE" != "disabled" ]; then exit 68; fi
+            if [ "$STATE" = "enabled" ]; then
+                if "$PMSET_PATH" -a disablesleep 0; then
+                    :
+                else
+                    CODE=$?
+                    exit "$CODE"
+                fi
+                if ! STATE=$(read_state); then exit 67; fi
+                if [ "$STATE" != "disabled" ]; then exit 68; fi
+            fi
+            /bin/rm -f "$OWNER_PATH" || exit 69
         fi
-        if [ -L "$JOURNAL_PATH" ]; then exit 69; fi
-        if [ -f "$JOURNAL_PATH" ]; then
-            /bin/rm -f -- "$JOURNAL_PATH" || exit 69
-        fi
+        /bin/rm -f "$JOURNAL_PATH" || exit 69
         exit 0
         """#
     }

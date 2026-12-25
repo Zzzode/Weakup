@@ -578,46 +578,9 @@ public final class ClosedLidSleepManager: ObservableObject {
         isApplying = true
         defer { isApplying = false }
 
-        let currentState = await readSleepDisabled()
-        guard currentState != .unknown else {
-            lastError = .commandFailed(.missingSleepSetting)
-            isApplied = false
-            return
-        }
-
-        guard wantsStrongSleep else { return }
-        if currentState == .enabled {
-            // The flag is already up (possibly set by another tool). Do not
-            // claim ownership, so stopping never turns somebody else's flag off.
-            isApplied = true
-            lastError = nil
-            return
-        }
-
-        // sudo -l can succeed under listpw policy even when actually running
-        // a command requires a password. Confirm the recovery direction while
-        // the observed value is already 0, before risking the enable write.
-        do {
-            let result = try await runPrivilegedHelper(.restore)
-            guard result.exitCode == 0 else {
-                if Self.looksLikeAuthorizationFailure(result) {
-                    isAuthorized = false
-                    lastError = .notAuthorized
-                } else {
-                    lastError = .restoreFailed(Self.helperDetail(from: result))
-                }
-                isApplied = false
-                return
-            }
-        } catch {
-            lastError = .restoreFailed(.launchFailed(error.localizedDescription))
-            isApplied = false
-            return
-        }
-        guard wantsStrongSleep else { return }
-
-        // Arm recovery through the helper before asking it to change the flag.
-        // The root-owned journal and the write are serialized by the same lock.
+        // First record this user's intent. The helper's acquire operation
+        // checks the live flag, claims ownership and writes the flag in one
+        // locked transaction; there is no mutable preflight outside the lock.
         guard await recordPendingRestore() else {
             isApplied = false
             return
@@ -625,18 +588,28 @@ public final class ClosedLidSleepManager: ObservableObject {
 
         let failure: ClosedLidSleepError
         do {
-            let result = try await runPrivilegedHelper(.apply)
+            let result = try await runPrivilegedHelper(.acquire)
             if result.exitCode == 0 {
-                if await readSleepDisabled() == .enabled {
-                    isApplied = true
-                    lastError = nil
-                    Logger.info("Closed-lid sleep prevention enabled", category: .power)
-                    return
-                }
-                failure = .verificationFailed(.sleepSettingNotConfirmed)
+                isApplied = true
+                lastError = nil
+                Logger.info("Closed-lid sleep prevention enabled", category: .power)
+                return
+            }
+            if result.exitCode == ClosedLidPrivilegedHelper.ExitCode.flagNotOwned.rawValue {
+                // Another tool enabled the flag; it is active but not ours.
+                // acquire removed our intent without creating a session.
+                defaults.set(false, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
+                hasPendingRestore = false
+                needsStartupRecovery = false
+                isApplied = true
+                lastError = nil
+                Logger.info("SleepDisabled is already enabled outside Weakup; ownership not claimed", category: .power)
+                return
             } else if Self.looksLikeAuthorizationFailure(result) {
                 isAuthorized = false
                 failure = .notAuthorized
+            } else if result.exitCode == ClosedLidPrivilegedHelper.ExitCode.enableNotConfirmed.rawValue {
+                failure = .verificationFailed(.sleepSettingNotConfirmed)
             } else {
                 failure = .commandFailed(Self.helperDetail(from: result))
             }
@@ -677,7 +650,7 @@ public final class ClosedLidSleepManager: ObservableObject {
                     prompt: L10n.shared.closedLidRetryRestore
                 )
             } else {
-                result = try await runPrivilegedHelper(.restore)
+                result = try await runPrivilegedHelper(.release)
             }
         } catch {
             lastError = .restoreFailed(.launchFailed(error.localizedDescription))
@@ -713,7 +686,13 @@ public final class ClosedLidSleepManager: ObservableObject {
         do {
             let result = try await runPrivilegedHelper(.begin)
             guard result.exitCode == 0 else {
-                lastError = .commandFailed(Self.helperDetail(from: result))
+                if Self.looksLikeAuthorizationFailure(result) {
+                    isAuthorized = false
+                    hasManagedAuthorization = defaults.bool(forKey: UserDefaultsKeys.closedLidAuthorizationInstalled)
+                    lastError = .notAuthorized
+                } else {
+                    lastError = .commandFailed(Self.helperDetail(from: result))
+                }
                 return false
             }
             return true
@@ -805,7 +784,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         let resolvedHelperPath = helperPath ?? ClosedLidPrivilegedHelper.helperPath(forUser: userID)
         return """
         # Managed by Weakup. Permits only the three exact helper commands below.
-        #\(userID) ALL=(root) NOPASSWD: \(helperCommand(operation: .begin, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .apply, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .restore, userID: userID, helperPath: resolvedHelperPath))
+        #\(userID) ALL=(root) NOPASSWD: \(helperCommand(operation: .begin, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .acquire, userID: userID, helperPath: resolvedHelperPath)), \(helperCommand(operation: .release, userID: userID, helperPath: resolvedHelperPath))
 
         """
     }
@@ -995,7 +974,7 @@ public final class ClosedLidSleepManager: ObservableObject {
         /usr/sbin/chown "$OWNER" "$HELPER_FILE"
         /bin/chmod 0755 "$HELPER_FILE"
         /bin/mv -f "$HELPER_FILE" "$HELPER"
-        "$HELPER" restore \(userID)
+        "$HELPER" release \(userID)
         """
     }
 
