@@ -459,9 +459,11 @@ public final class ClosedLidSleepManager: ObservableObject {
                 prompt: L10n.shared.closedLidRemoveAuthorizationPrompt
             )
             guard result.exitCode == 0 else {
-                lastError = Self.looksLikeUserCancellation(result)
+                let failure: ClosedLidSleepError = Self.looksLikeUserCancellation(result)
                     ? .authorizationCancelled
                     : .authorizationFailed(Self.detail(from: result))
+                await checkAuthorization()
+                lastError = failure
                 return
             }
         } catch {
@@ -700,6 +702,7 @@ public final class ClosedLidSleepManager: ObservableObject {
     }
 
     private func recordPendingRestore() async -> Bool {
+        let wasPending = hasPendingRestore
         defaults.set(true, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
         hasPendingRestore = true
         do {
@@ -712,13 +715,24 @@ public final class ClosedLidSleepManager: ObservableObject {
                 } else {
                     lastError = .commandFailed(Self.helperDetail(from: result))
                 }
+                clearFailedBeginIfNoIntent(wasPending: wasPending)
                 return false
             }
             return true
         } catch {
             lastError = .commandFailed(.launchFailed(error.localizedDescription))
+            clearFailedBeginIfNoIntent(wasPending: wasPending)
             return false
         }
+    }
+
+    private func clearFailedBeginIfNoIntent(wasPending: Bool) {
+        guard !wasPending else { return }
+        let journalExists = recoveryJournal.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        guard !journalExists else { return }
+        defaults.set(false, forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
+        hasPendingRestore = false
+        needsStartupRecovery = false
     }
 
     private func finishRestore() -> Bool {
@@ -949,8 +963,8 @@ public final class ClosedLidSleepManager: ObservableObject {
         fi
         if [ -L "$HELPER" ]; then exit 1; fi
         if [ -e "$HELPER" ] && [ ! -f "$HELPER" ]; then exit 1; fi
-        if [ -e "$DEST" ]; then /bin/rm -f "$DEST"; fi
         if [ -e "$HELPER" ]; then /bin/rm -f "$HELPER"; fi
+        if [ -e "$DEST" ]; then /bin/rm -f "$DEST"; fi
         """
     }
 

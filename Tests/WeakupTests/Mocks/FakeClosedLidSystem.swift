@@ -17,6 +17,8 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
     var acquireReportsNotOwned = false
     var acquireNotConfirmed = false
     var probeFails = false
+    var failBegin = false
+    var removeScriptFailsAfterPartialRemoval = false
     var failApply = false
     var failRestore = false
     var failRead = false
@@ -126,6 +128,10 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
                     stderr: "execution error: User canceled. (-128)"
                 )
             }
+            if !Self.isInteractiveRestoreScript(shellScript), removeScriptFailsAfterPartialRemoval {
+                probeFails = true
+                return ShellCommandResult(exitCode: 1, stdout: "", stderr: "helper removal failed")
+            }
             if Self.isInteractiveRestoreScript(shellScript) {
                 _sleepDisabled = false
             } else {
@@ -138,6 +144,9 @@ final class FakeClosedLidSystem: ShellCommandExecuting, @unchecked Sendable {
     private func perform(_ operation: ClosedLidPrivilegedHelper.Operation) -> ShellCommandResult {
         switch operation {
         case .begin:
+            if failBegin {
+                return ShellCommandResult(exitCode: 69, stdout: "", stderr: "helper rejected begin")
+            }
             return ShellCommandResult(exitCode: 0, stdout: "", stderr: "")
         case .acquire:
             if acquireReportsNotOwned {

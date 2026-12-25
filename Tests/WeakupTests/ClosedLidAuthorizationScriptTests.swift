@@ -213,6 +213,28 @@ struct ClosedLidAuthorizationScriptTests {
     }
 
     @Test
+    func `A helper deletion failure leaves the managed sudoers rule in place`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try Data("user 501 helper script".utf8).write(to: harness.helperPath)
+        try Data(ClosedLidSleepManager.sudoersRule(userID: harness.userID, helperPath: harness.helperPath.path).utf8)
+            .write(to: harness.sudoersPath)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o555], ofItemAtPath: harness.helperDirectory.path
+        )
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: harness.helperDirectory.path
+            )
+        }
+
+        let failed = try run(removeScript(harness))
+        #expect(failed.exitCode != 0)
+        #expect(FileManager.default.fileExists(atPath: harness.sudoersPath.path))
+        #expect(FileManager.default.fileExists(atPath: harness.helperPath.path))
+    }
+
+    @Test
     func `All generated shell scripts parse as POSIX shell`() throws {
         let journalPath = FileManager.default.temporaryDirectory.appendingPathComponent("weakup-test-recovery").path
         let helperSource = ClosedLidPrivilegedHelper.scriptSource(userID: 501, journalPath: journalPath)

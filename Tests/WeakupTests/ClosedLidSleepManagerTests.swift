@@ -247,6 +247,24 @@ struct ClosedLidSleepManagerTests {
     }
 
     @Test
+    func `A partial removal failure rechecks authorization and keeps removal available`() async {
+        let fixture = makeFixture()
+        defer { clean(fixture) }
+        #expect(await fixture.manager.authorize())
+        fixture.fake.removeScriptFailsAfterPartialRemoval = true
+
+        await fixture.manager.removeAuthorization()
+        #expect(!fixture.manager.isAuthorized)
+        #expect(fixture.manager.hasManagedAuthorization)
+        #expect(fixture.fake.adminScripts.count == 2)
+        if case .authorizationFailed = fixture.manager.lastError {
+            // expected
+        } else {
+            Issue.record("Expected authorizationFailed, got \(String(describing: fixture.manager.lastError))")
+        }
+    }
+
+    @Test
     func `Removing authorization is refused while the sleep flag cannot be restored`() async {
         let fixture = makeFixture()
         defer { clean(fixture) }
@@ -337,6 +355,25 @@ struct ClosedLidSleepManagerTests {
         #expect(!manager.isApplied)
         #expect(!manager.isAuthorized)
         #expect(!fake.isSleepDisabled)
+        #expect(!manager.hasPendingRestore)
+        #expect(!fixture.defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag))
+    }
+
+    @Test
+    func `A failed begin does not leave a spurious pending restore`() async {
+        let fixture = makeFixture()
+        defer { clean(fixture) }
+        fixture.fake.failBegin = true
+        #expect(await fixture.manager.authorize())
+        fixture.manager.setEnabled(true)
+        fixture.manager.setSleepPreventionActive(true)
+        #expect(await waitUntil {
+            if case .commandFailed = fixture.manager.lastError { return true }
+            return false
+        })
+        #expect(!fixture.manager.hasPendingRestore)
+        #expect(!fixture.defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag))
+        #expect(fixture.fake.helperOperations == ["begin"])
     }
 
     @Test
