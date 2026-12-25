@@ -270,6 +270,50 @@ struct ClosedLidPrivilegedHelperTests {
     }
 
     @Test
+    func `Unreadable state records abort instead of discarding active recovery state`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        try installHelper(harness, userID: 502)
+        #expect(try run(.begin, on: harness) == 0)
+        #expect(try run(.acquire, on: harness) == 0)
+        #expect(try run(.begin, on: harness, userID: 502) == 0)
+        #expect(try run(.acquire, on: harness, userID: 502) == 0)
+        let first = harness.journal
+        let second = harness.journal.deletingLastPathComponent().appendingPathComponent("502")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: first.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: second.path)
+        defer {
+            for url in [first, second, harness.bootFile] {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            }
+        }
+
+        #expect(try run(.begin, on: harness) == ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue)
+        #expect(try run(.release, on: harness) == ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue)
+        #expect(try state(harness))
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
+
+        for url in [first, second] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
+        #expect(try leaseStatus(harness) == "active")
+        #expect(try leaseStatus(harness, userID: 502) == "active")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: harness.bootFile.path)
+        #expect(try run(.release, on: harness) == ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue)
+        #expect(try state(harness))
+        #expect(FileManager.default.fileExists(atPath: harness.owner.path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: harness.bootFile.path)
+
+        #expect(try run(.release, on: harness) == 0)
+        #expect(try state(harness))
+        #expect(try leaseStatus(harness) == nil)
+        #expect(try leaseStatus(harness, userID: 502) == "active")
+        #expect(try run(.release, on: harness, userID: 502) == 0)
+        #expect(try !state(harness))
+    }
+
+    @Test
     func `An externally enabled flag is not claimed, and an intent-only release leaves it alone`() throws {
         let harness = try makeHarness()
         defer { clean(harness) }

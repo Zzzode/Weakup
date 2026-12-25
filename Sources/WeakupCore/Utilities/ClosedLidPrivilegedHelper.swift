@@ -137,7 +137,9 @@ public enum ClosedLidPrivilegedHelper {
         if [ -L "$BOOT_FILE" ] || { [ -e "$BOOT_FILE" ] && [ ! -f "$BOOT_FILE" ]; }; then exit 69; fi
         if ! BOOT_ID=$(\#(bootIdentityCommand)); then exit 69; fi
         OLD_BOOT=''
-        if [ -f "$BOOT_FILE" ]; then OLD_BOOT=$(/usr/bin/head -n 1 "$BOOT_FILE" 2>/dev/null || true); fi
+        if [ -f "$BOOT_FILE" ]; then
+            if ! OLD_BOOT=$(/usr/bin/head -n 1 "$BOOT_FILE"); then exit 69; fi
+        fi
         if [ "$OLD_BOOT" != "$BOOT_ID" ]; then
             for FILE in "$SESSIONS_DIR"/*; do
                 if [ -f "$FILE" ]; then /bin/rm -f "$FILE" || exit 69; fi
@@ -147,23 +149,43 @@ public enum ClosedLidPrivilegedHelper {
         fi
 
         other_active_session() {
+            OTHER_ACTIVE=0
             for FILE in "$SESSIONS_DIR"/*; do
-                [ -f "$FILE" ] || continue
+                [ -e "$FILE" ] || continue
                 if [ "$FILE" = "$JOURNAL_PATH" ]; then continue; fi
-                STATUS=$(/usr/bin/head -n 1 "$FILE" 2>/dev/null || true)
-                if [ "$STATUS" = "active" ]; then return 0; fi
+                if [ -L "$FILE" ] || [ ! -f "$FILE" ]; then return 69; fi
+                if ! STATUS=$(/usr/bin/head -n 1 "$FILE"); then return 69; fi
+                if [ "$STATUS" = "active" ]; then OTHER_ACTIVE=1; return 0; fi
             done
-            return 1
+            return 0
+        }
+
+        write_record_atomically() {
+            VALUE="$1"
+            TEMP=$(/usr/bin/mktemp "$SESSIONS_DIR/.session.XXXXXX") || return 69
+            if ! /usr/bin/printf '%s\n' "$VALUE" > "$TEMP"; then
+                /bin/rm -f "$TEMP"
+                return 69
+            fi
+            if ! /bin/mv -f "$TEMP" "$JOURNAL_PATH"; then
+                /bin/rm -f "$TEMP"
+                return 69
+            fi
+            return 0
+        }
+
+        write_active_atomically() {
+            write_record_atomically active
         }
 
         if [ "$MODE" = "begin" ]; then
             if [ -e "$JOURNAL_PATH" ] && [ ! -f "$JOURNAL_PATH" ]; then exit 69; fi
             STATUS=''
             if [ -f "$JOURNAL_PATH" ]; then
-                STATUS=$(/usr/bin/head -n 1 "$JOURNAL_PATH" 2>/dev/null || true)
+                if ! STATUS=$(/usr/bin/head -n 1 "$JOURNAL_PATH"); then exit 69; fi
             fi
             if [ "$STATUS" != "active" ]; then
-                /usr/bin/printf 'intent\n' > "$JOURNAL_PATH" || exit 69
+                write_record_atomically intent || exit 69
             fi
             exit 0
         fi
@@ -205,20 +227,9 @@ public enum ClosedLidPrivilegedHelper {
         }
 
         rollback_acquire() {
-            /bin/rm -f "$JOURNAL_PATH"
-            if ! other_active_session; then /bin/rm -f "$OWNER_PATH"; fi
-        }
-
-        write_active_atomically() {
-            TEMP=$(/usr/bin/mktemp "$SESSIONS_DIR/.session.XXXXXX") || return 69
-            if ! /usr/bin/printf 'active\n' > "$TEMP"; then
-                /bin/rm -f "$TEMP"
-                return 69
-            fi
-            if ! /bin/mv -f "$TEMP" "$JOURNAL_PATH"; then
-                /bin/rm -f "$TEMP"
-                return 69
-            fi
+            /bin/rm -f "$JOURNAL_PATH" || return 69
+            other_active_session || return 69
+            if [ "$OTHER_ACTIVE" -eq 0 ]; then /bin/rm -f "$OWNER_PATH" || return 69; fi
             return 0
         }
 
@@ -234,19 +245,19 @@ public enum ClosedLidPrivilegedHelper {
                 exit 70
             fi
             write_active_atomically || exit 69
-            : > "$OWNER_PATH" || { rollback_acquire; exit 69; }
+            : > "$OWNER_PATH" || { rollback_acquire || exit 69; exit 69; }
             if "$PMSET_PATH" -a disablesleep 1; then
                 :
             else
                 CODE=$?
                 if STATE=$(read_state) && [ "$STATE" = "disabled" ]; then
-                    rollback_acquire
+                    rollback_acquire || exit 69
                 fi
                 exit "$CODE"
             fi
             if ! STATE=$(read_state); then exit 67; fi
             if [ "$STATE" != "enabled" ]; then
-                if [ "$STATE" = "disabled" ]; then rollback_acquire; fi
+                if [ "$STATE" = "disabled" ]; then rollback_acquire || exit 69; fi
                 exit 71
             fi
             exit 0
@@ -254,12 +265,13 @@ public enum ClosedLidPrivilegedHelper {
 
         if [ ! -e "$JOURNAL_PATH" ]; then exit 0; fi
         if [ ! -f "$JOURNAL_PATH" ]; then exit 69; fi
-        STATUS=$(/usr/bin/head -n 1 "$JOURNAL_PATH" 2>/dev/null || true)
+        if ! STATUS=$(/usr/bin/head -n 1 "$JOURNAL_PATH"); then exit 69; fi
         if [ "$STATUS" != "active" ]; then
             /bin/rm -f "$JOURNAL_PATH" || exit 69
             exit 0
         fi
-        if other_active_session; then
+        if ! other_active_session; then exit 69; fi
+        if [ "$OTHER_ACTIVE" -eq 1 ]; then
             /bin/rm -f "$JOURNAL_PATH" || exit 69
             exit 0
         fi
