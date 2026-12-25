@@ -285,19 +285,34 @@ public final class ClosedLidSleepManager: ObservableObject {
     ) {
         let recoveryJournal = defaults == nil ? Optional(ClosedLidPrivilegedHelper.recoveryJournal(forUser: getuid())) :
             nil
-        self.init(executor: executor, defaults: defaults ?? UserDefaultsStore.shared, recoveryJournal: recoveryJournal)
+        let liveTokenPath = defaults == nil
+            ? Optional(ClosedLidPrivilegedHelper.instanceTokenPath(forUser: getuid())) : nil
+        self.init(
+            executor: executor,
+            defaults: defaults ?? UserDefaultsStore.shared,
+            recoveryJournal: recoveryJournal,
+            liveTokenPath: liveTokenPath
+        )
     }
 
     init(
         executor: ShellCommandExecuting,
         defaults: UserDefaults,
         recoveryJournal: URL? = nil,
-        sessionToken: String = ClosedLidSleepManager.makeSessionToken()
+        sessionToken: String = UUID().uuidString.lowercased(),
+        liveTokenPath: String? = nil
     ) {
         self.executor = executor
         self.defaults = defaults
         self.recoveryJournal = recoveryJournal
         self.sessionToken = sessionToken
+        if let liveTokenPath {
+            let url = URL(fileURLWithPath: liveTokenPath)
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try? Data((sessionToken + "\n").utf8).write(to: url, options: .atomic)
+        }
         self.isEnabled = defaults.bool(forKey: UserDefaultsKeys.closedLidSleepEnabled)
         let pending = defaults.bool(forKey: UserDefaultsKeys.closedLidSleepOwnsFlag)
             || (recoveryJournal.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
@@ -1150,11 +1165,6 @@ public final class ClosedLidSleepManager: ObservableObject {
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-")
         guard token.count >= 16, token.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
         return token
-    }
-
-    nonisolated private static func makeSessionToken() -> String {
-        let nanoseconds = UInt64(Date().timeIntervalSince1970 * 1_000_000_000)
-        return "\(nanoseconds)-\(UUID().uuidString.lowercased())"
     }
 
     private static func helperDetail(from result: ShellCommandResult) -> ClosedLidFailureDetail {

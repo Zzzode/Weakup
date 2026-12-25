@@ -25,6 +25,7 @@ struct ClosedLidPrivilegedHelperTests {
         let ignoreDisableFile: URL
         let rawOutputFile: URL
         let bootFile: URL
+        let liveToken: URL
     }
 
     private func makeHarness() throws -> Harness {
@@ -52,7 +53,8 @@ struct ClosedLidPrivilegedHelperTests {
             failDisableFile: root.appendingPathComponent("fail-disable"),
             ignoreDisableFile: root.appendingPathComponent("ignore-disable"),
             rawOutputFile: root.appendingPathComponent("raw-output"),
-            bootFile: root.appendingPathComponent("boot-id")
+            bootFile: root.appendingPathComponent("boot-id"),
+            liveToken: root.appendingPathComponent("instance-token-501")
         )
         let pmsetScript = #"""
         #!/bin/sh
@@ -119,7 +121,8 @@ struct ClosedLidPrivilegedHelperTests {
             lockPath: harness.lock.path,
             helperPath: helper.path,
             pmsetPath: harness.pmset.path,
-            bootIdentityCommand: "/bin/cat \(quote(harness.bootFile.path))"
+            bootIdentityCommand: "/bin/cat \(quote(harness.bootFile.path))",
+            liveTokenPath: liveTokenPath(harness, userID: userID).path
         )
         try Data(helperScript.utf8).write(to: helper)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
@@ -127,6 +130,10 @@ struct ClosedLidPrivilegedHelperTests {
 
     private func helperPath(_ harness: Harness, userID: UInt32) -> URL {
         harness.helper.deletingLastPathComponent().appendingPathComponent("closed-lid-helper-\(userID)")
+    }
+
+    private func liveTokenPath(_ harness: Harness, userID: UInt32 = 501) -> URL {
+        harness.liveToken.deletingLastPathComponent().appendingPathComponent("instance-token-\(userID)")
     }
 
     private func quote(_ value: String) -> String {
@@ -208,20 +215,26 @@ struct ClosedLidPrivilegedHelperTests {
         userID: UInt32 = 501,
         argumentUserID: UInt32? = nil,
         token: String? = nil,
-        autoRegister: Bool = true
+        autoRegister: Bool = true,
+        setsLiveToken: Bool = true
     ) throws
         -> Int32
     {
         let resolvedToken = token ?? defaultSessionToken
+        if operation == .register, setsLiveToken {
+            try setLiveToken(harness, token: resolvedToken, userID: userID)
+        }
         if autoRegister, operation == .begin || operation == .acquire || operation == .release {
             if try currentToken(harness, userID: userID) != resolvedToken {
+                if setsLiveToken { try setLiveToken(harness, token: resolvedToken, userID: userID) }
                 let registered = try run(
                     .register,
                     on: harness,
                     userID: userID,
                     argumentUserID: argumentUserID,
                     token: resolvedToken,
-                    autoRegister: false
+                    autoRegister: false,
+                    setsLiveToken: false
                 )
                 if registered != 0 { return registered }
             }
@@ -232,6 +245,10 @@ struct ClosedLidPrivilegedHelperTests {
         try launch(process, token: operation == .probe ? nil : resolvedToken)
         process.waitUntilExit()
         return process.terminationStatus
+    }
+
+    private func setLiveToken(_ harness: Harness, token: String, userID: UInt32 = 501) throws {
+        try Data((token + "\n").utf8).write(to: liveTokenPath(harness, userID: userID), options: .atomic)
     }
 
     private func launch(_ process: Process, token: String?) throws {
@@ -468,6 +485,78 @@ struct ClosedLidPrivilegedHelperTests {
         #expect(try leaseStatus(harness) == "intent")
         #expect(try leaseToken(harness) == newToken)
         #expect(try run(.release, on: harness, token: newToken, autoRegister: false) == 0)
+    }
+
+    @Test
+    func `Registration follows the live app token rather than clock or lexical order`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        let oldToken = "zzzz-old-session-token-0001"
+        let newToken = "aaaa-new-session-token-0002"
+        #expect(try run(.begin, on: harness, token: oldToken) == 0)
+        #expect(try run(.release, on: harness, token: oldToken) == 0)
+
+        // The new app overwrote the live token file with a lexically smaller
+        // token (for example after a backwards clock adjustment).
+        try setLiveToken(harness, token: newToken)
+        #expect(try run(
+            .register, on: harness, token: newToken, autoRegister: false, setsLiveToken: false
+        ) == 0)
+        #expect(try currentToken(harness) == newToken)
+
+        #expect(try run(
+            .register, on: harness, token: oldToken, autoRegister: false, setsLiveToken: false
+        ) == ClosedLidPrivilegedHelper.ExitCode.noPendingIntent.rawValue)
+        #expect(try currentToken(harness) == newToken)
+        #expect(try run(.begin, on: harness, token: newToken, autoRegister: false) == 0)
+        #expect(try leaseToken(harness) == newToken)
+        #expect(try run(.release, on: harness, token: newToken, autoRegister: false) == 0)
+    }
+
+    @Test
+    func `A truncated current-token record is replaced without blocking recovery`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        let oldToken = "1000000000000000-old-session-token"
+        let newToken = "2000000000000000-new-session-token"
+        #expect(try run(.begin, on: harness, token: oldToken) == 0)
+        #expect(try run(.acquire, on: harness, token: oldToken) == 0)
+        let currentFile = harness.journal.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("current-token-501")
+        try Data().write(to: currentFile)
+
+        try setLiveToken(harness, token: newToken)
+        #expect(try run(
+            .register, on: harness, token: newToken, autoRegister: false, setsLiveToken: false
+        ) == 0)
+        #expect(try currentToken(harness) == newToken)
+        #expect(try run(.release, on: harness, token: oldToken, autoRegister: false) == 0)
+        #expect(try !state(harness))
+    }
+
+    @Test
+    func `A failed current-token replacement preserves the previous record`() throws {
+        let harness = try makeHarness()
+        defer { clean(harness) }
+        let oldToken = "1000000000000000-old-session-token"
+        let newToken = "2000000000000000-new-session-token"
+        #expect(try run(.begin, on: harness, token: oldToken) == 0)
+        let stateDirectory = harness.journal.deletingLastPathComponent().deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: stateDirectory.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stateDirectory.path)
+        }
+
+        try setLiveToken(harness, token: newToken)
+        #expect(try run(
+            .register, on: harness, token: newToken, autoRegister: false, setsLiveToken: false
+        ) == ClosedLidPrivilegedHelper.ExitCode.journalCleanupFailed.rawValue)
+        #expect(try currentToken(harness) == oldToken)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stateDirectory.path)
+        #expect(try run(
+            .register, on: harness, token: newToken, autoRegister: false, setsLiveToken: false
+        ) == 0)
+        #expect(try currentToken(harness) == newToken)
     }
 
     @Test

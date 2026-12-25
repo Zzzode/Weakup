@@ -36,6 +36,20 @@ public enum ClosedLidPrivilegedHelper {
             .path
     }
 
+    /// The live app writes its current session token here while running.
+    /// Registration must match this file, which makes generation ordering
+    /// independent of the wall clock.
+    static func instanceTokenPath(forUser userID: uid_t = getuid()) -> String {
+        let applicationSupport = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask
+        ).first ?? FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support", isDirectory: true)
+        return applicationSupport
+            .appendingPathComponent("Weakup", isDirectory: true)
+            .appendingPathComponent("instance-token-\(userID)", isDirectory: false)
+            .path
+    }
+
     /// A persistent lock path shared by every user. The helper must not unlink
     /// it: unlinking a held lock allows a waiter to lock a new inode while
     /// another process still holds the old one.
@@ -79,7 +93,8 @@ public enum ClosedLidPrivilegedHelper {
         lockPath: String = lockPath,
         helperPath: String? = nil,
         pmsetPath: String = "/usr/bin/pmset",
-        bootIdentityCommand: String = "/usr/sbin/sysctl -n kern.bootsessionuuid"
+        bootIdentityCommand: String = "/usr/sbin/sysctl -n kern.bootsessionuuid",
+        liveTokenPath: String? = nil
     )
         -> String
     {
@@ -97,6 +112,7 @@ public enum ClosedLidPrivilegedHelper {
         let lockFile = shellLiteral(lockPath)
         let helper = shellLiteral(resolvedHelper)
         let pmset = shellLiteral(pmsetPath)
+        let liveToken = shellLiteral(liveTokenPath ?? instanceTokenPath(forUser: userID))
         return #"""
         #!/bin/sh
         set -eu
@@ -110,6 +126,7 @@ public enum ClosedLidPrivilegedHelper {
         BOOT_FILE="$STATE_DIR/boot"
         CURRENT_TOKEN_FILE="$STATE_DIR/current-token-$EXPECTED_UID"
         RETIRED_DIR="$STATE_DIR/retired-$EXPECTED_UID"
+        LIVE_TOKEN_FILE=\#(liveToken)
         LOCK_PATH=\#(lockFile)
         HELPER_PATH=\#(helper)
         PMSET_PATH=\#(pmset)
@@ -234,19 +251,19 @@ public enum ClosedLidPrivilegedHelper {
         fi
 
         if [ "$MODE" = "register" ]; then
+            if [ ! -f "$LIVE_TOKEN_FILE" ]; then exit 66; fi
+            if ! LIVE_TOKEN=$(/usr/bin/head -n 1 "$LIVE_TOKEN_FILE"); then exit 69; fi
+            if [ "$LIVE_TOKEN" != "$SESSION_TOKEN" ]; then exit 66; fi
             if [ -f "$RETIRED_DIR/$SESSION_TOKEN" ]; then exit 66; fi
             CURRENT=''
             if [ -f "$CURRENT_TOKEN_FILE" ]; then
-                if ! CURRENT=$(/usr/bin/head -n 1 "$CURRENT_TOKEN_FILE"); then exit 69; fi
+                if ! CURRENT=$(/usr/bin/head -n 1 "$CURRENT_TOKEN_FILE"); then CURRENT=''; fi
                 case "$CURRENT" in
-                    ''|*[!A-Za-z0-9-]*) exit 69 ;;
+                    ''|*[!A-Za-z0-9-]*) CURRENT='' ;;
                 esac
-                if [ "${#CURRENT}" -lt 16 ]; then exit 69; fi
+                if [ "${#CURRENT}" -lt 16 ]; then CURRENT=''; fi
             fi
             if [ -n "$CURRENT" ] && [ "$CURRENT" != "$SESSION_TOKEN" ]; then
-                OLDEST=$(LC_ALL=C /usr/bin/printf '%s\n%s\n' "$CURRENT" "$SESSION_TOKEN" \
-                    | LC_ALL=C /usr/bin/sort | /usr/bin/head -n 1) || exit 69
-                if [ "$OLDEST" != "$CURRENT" ]; then exit 66; fi
                 /usr/bin/printf 'retired\n' > "$RETIRED_DIR/$CURRENT" || exit 69
             fi
             if [ -f "$JOURNAL_PATH" ]; then
@@ -256,13 +273,19 @@ public enum ClosedLidPrivilegedHelper {
                         *[!A-Za-z0-9-]*) exit 69 ;;
                     esac
                     if [ "${#FILE_TOKEN}" -lt 16 ]; then exit 69; fi
-                    OLDEST=$(LC_ALL=C /usr/bin/printf '%s\n%s\n' "$FILE_TOKEN" "$SESSION_TOKEN" \
-                        | LC_ALL=C /usr/bin/sort | /usr/bin/head -n 1) || exit 69
-                    if [ "$OLDEST" != "$FILE_TOKEN" ]; then exit 66; fi
                     /usr/bin/printf 'retired\n' > "$RETIRED_DIR/$FILE_TOKEN" || exit 69
                 fi
             fi
-            /usr/bin/printf '%s\n' "$SESSION_TOKEN" > "$CURRENT_TOKEN_FILE" || exit 69
+            TOKEN_TEMP=$(/usr/bin/mktemp "$STATE_DIR/.token.XXXXXX") || exit 69
+            if ! /usr/bin/printf '%s\n' "$SESSION_TOKEN" > "$TOKEN_TEMP"; then
+                /bin/rm -f "$TOKEN_TEMP"
+                exit 69
+            fi
+            /bin/chmod 0600 "$TOKEN_TEMP" || { /bin/rm -f "$TOKEN_TEMP"; exit 69; }
+            if ! /bin/mv -f "$TOKEN_TEMP" "$CURRENT_TOKEN_FILE"; then
+                /bin/rm -f "$TOKEN_TEMP"
+                exit 69
+            fi
             exit 0
         fi
 
